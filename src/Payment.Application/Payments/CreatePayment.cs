@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
+using Payment.Application.Messaging;
 using Payment.Domain;
 using Payment.Domain.Payments;
 
@@ -34,6 +35,10 @@ public abstract record CreatePaymentOutcome
 /// consume the key.
 /// </para>
 /// <para>
+/// The submission to the provider is a transactional outbox message written in the same transaction
+/// (ADR 0006): a crash after the commit cannot leave the payment unsubmitted.
+/// </para>
+/// <para>
 /// The reservation is one conditional UPDATE (ADR 0004). The key row is inserted before it, so an identical
 /// concurrent request waits on the key, not on the obligation: it then replays instead of seeing the winner's
 /// reservation and wrongly answering "insufficient amount".
@@ -43,8 +48,8 @@ public sealed partial class CreatePaymentHandler(
     IApplicationDbContext db,
     ICurrentIdentity identity,
     IObligationBalances balances,
-    PaymentCompletion completion,
-    IPaymentProviderClient provider,
+    PaymentSubmission submission,
+    IOptions<OutboxOptions> outboxOptions,
     IOptions<IdempotencyOptions> idempotencyOptions,
     IDatabaseErrors databaseErrors,
     TimeProvider time,
@@ -88,7 +93,7 @@ public sealed partial class CreatePaymentHandler(
                 return await ReplayAsync(existing, fingerprint, cancellationToken);
             }
 
-            var payment = await TryReserveAndCreateAsync(
+            var created = await TryReserveAndCreateAsync(
                 command.ObligationId,
                 operatorId,
                 amount,
@@ -96,14 +101,20 @@ public sealed partial class CreatePaymentHandler(
                 fingerprint,
                 cancellationToken
             );
-            if (payment is null)
+            if (created is null)
             {
                 continue; // an identical request won the key meanwhile: replay its record
             }
 
-            // Outside any transaction. Not cancellable by the client: once the payment exists, abandoning
-            // the call half-way would only create more Unknown payments.
-            await SubmitToProviderAsync(payment);
+            var (payment, outboxId) = created.Value;
+
+            // The commit already guarantees the submission (outbox). Dispatch it now so the client usually sees
+            // Processing at once; if this process dies here, the background worker submits it instead.
+            // Not cancellable by the client: once the payment exists, abandoning the call helps nobody.
+            if (outboxOptions.Value.DispatchInline)
+            {
+                await submission.DispatchAsync(outboxId, CancellationToken.None);
+            }
 
             var details = await PaymentQueries.GetDetailsAsync(
                 db,
@@ -178,7 +189,7 @@ public sealed partial class CreatePaymentHandler(
     /// One transaction: key record, reservation, payment. Returns null if an identical request registered
     /// the key first (SQL Server 2601/2627 on the unique index): the caller then replays the winner.
     /// </summary>
-    private async Task<CustomerPayment?> TryReserveAndCreateAsync(
+    private async Task<(CustomerPayment Payment, long OutboxId)?> TryReserveAndCreateAsync(
         int obligationId,
         int operatorId,
         Money amount,
@@ -221,11 +232,20 @@ public sealed partial class CreatePaymentHandler(
             if (await balances.TryReserveAsync(identity.PartnerId, obligationId, amount, cancellationToken))
             {
                 db.Payments.Add(payment);
+                // 4. The submission to the provider, as an outbox message in the same transaction.
+                var outboxSettings = outboxOptions.Value;
+                var message = new OutboxMessage(
+                    OutboxMessage.SubmitPayment,
+                    payment.Id,
+                    now,
+                    dueAt: outboxSettings.DispatchInline ? now + outboxSettings.InlineGrace : now
+                );
+                db.OutboxMessages.Add(message);
                 await db.SaveChangesAsync(cancellationToken);
                 // Not the request token: a commit cancelled mid-way can still succeed on the server, and then
                 // the provider would never be called while the key keeps answering 202.
                 await transaction.CommitAsync(CancellationToken.None);
-                return payment;
+                return (payment, message.Id);
             }
 
             // Refused: roll back the key too, so the refusal does not consume it.
@@ -288,53 +308,6 @@ public sealed partial class CreatePaymentHandler(
         obligation.Reserve(amount); // throws the precise DomainException; on a detached copy, nothing is saved
     }
 
-    private async Task SubmitToProviderAsync(CustomerPayment payment)
-    {
-        try
-        {
-            // The payment id is the provider's merchantReference: stable across every retry of this request.
-            var submission = await provider.SubmitAsync(payment.Id, payment.Amount, CancellationToken.None);
-            switch (submission)
-            {
-                case ProviderSubmission.Accepted accepted:
-                    // Conditional update, not SaveChanges on the tracked entity: the webhook may already
-                    // have finalized the payment in another request, and a stale entity would overwrite it.
-                    await SetStatusIfStillReservedAsync(
-                        payment.Id,
-                        PaymentStatus.Processing,
-                        accepted.ProviderPaymentId
-                    );
-                    break;
-
-                case ProviderSubmission.Rejected rejected:
-                    await completion.CompleteAsync(
-                        payment.Id,
-                        succeeded: false,
-                        null,
-                        rejected.Reason,
-                        CancellationToken.None
-                    );
-                    break;
-            }
-        }
-        catch (ProviderUnavailableException ex)
-        {
-            // Timeout ≠ failure: the provider may have taken the money. Keep the reservation (spec §3).
-            LogProviderUnavailable(logger, ex, payment.Id);
-            await SetStatusIfStillReservedAsync(payment.Id, PaymentStatus.Unknown, providerPaymentId: null);
-        }
-    }
-
-    private Task<int> SetStatusIfStillReservedAsync(Guid paymentId, PaymentStatus status, string? providerPaymentId) =>
-        db
-            .Payments.Where(p => p.Id == paymentId && p.Status == PaymentStatus.Reserved)
-            .ExecuteUpdateAsync(setters =>
-                setters
-                    .SetProperty(p => p.Status, status)
-                    .SetProperty(p => p.ProviderPaymentId, providerPaymentId)
-                    .SetProperty(p => p.UpdatedAt, time.GetUtcNow())
-            );
-
     private static Money Validate(CreatePaymentCommand command)
     {
         var errors = new Dictionary<string, string[]>();
@@ -364,10 +337,4 @@ public sealed partial class CreatePaymentHandler(
         Message = "Idempotency record for key {Key} (payment {PaymentId}) was not updated with the response"
     )]
     private static partial void LogResponseNotStored(ILogger logger, string key, Guid paymentId);
-
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "Provider gave no definite answer for payment {PaymentId}; marked Unknown"
-    )]
-    private static partial void LogProviderUnavailable(ILogger logger, Exception exception, Guid paymentId);
 }

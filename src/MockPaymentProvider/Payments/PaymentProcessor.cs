@@ -103,26 +103,29 @@ public sealed partial class PaymentProcessor(
                 return;
             }
 
-            var http = httpClients.CreateClient(WebhookClientName);
-            using var response = await http.PostAsJsonAsync(
-                webhookUrl,
-                new Webhook(
-                    payment.Id.ToString(),
-                    payment.MerchantReference,
-                    payment.Status == ProviderPaymentStatus.Succeeded ? "succeeded" : "declined",
-                    payment.DeclineReason
-                ),
-                cancellationToken
+            // Two events per payment: processing, then the outcome. Event ids are stable, so a redelivery
+            // (a duplicate) carries the same id and the merchant can recognise it (docs/api-contracts/mock-provider.md).
+            var processing = Event(payment, "payment.processing", payment.CreatedAt);
+            var outcome = Event(
+                payment,
+                payment.Status == ProviderPaymentStatus.Succeeded ? "payment.succeeded" : "payment.declined",
+                payment.CompletedAt ?? time.GetUtcNow()
             );
+            var ordered = settings.OutOfOrderWebhooks ? new[] { outcome, processing } : [processing, outcome];
 
-            if (response.IsSuccessStatusCode)
+            var delivered = true;
+            foreach (var webhook in ordered)
+            {
+                for (var copy = 0; copy <= settings.DuplicateWebhooks; copy++)
+                {
+                    delivered &= await DeliverAsync(webhookUrl, webhook, paymentId, cancellationToken);
+                }
+            }
+
+            if (delivered)
             {
                 payment.MarkWebhookDelivered(time.GetUtcNow());
                 await db.SaveChangesAsync(cancellationToken);
-            }
-            else
-            {
-                LogWebhookRejected(logger, paymentId, (int)response.StatusCode);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -137,10 +140,36 @@ public sealed partial class PaymentProcessor(
         }
     }
 
+    private async Task<bool> DeliverAsync(Uri url, Webhook webhook, Guid paymentId, CancellationToken ct)
+    {
+        var http = httpClients.CreateClient(WebhookClientName);
+        using var response = await http.PostAsJsonAsync(url, webhook, ct);
+        if (response.IsSuccessStatusCode)
+        {
+            return true;
+        }
+
+        LogWebhookRejected(logger, paymentId, (int)response.StatusCode);
+        return false;
+    }
+
+    private static Webhook Event(ProviderPayment payment, string type, DateTimeOffset occurredAt) =>
+        new(
+            $"{payment.Id:N}:{type}",
+            type,
+            occurredAt,
+            payment.Id.ToString(),
+            payment.MerchantReference,
+            type == "payment.declined" ? payment.DeclineReason : null
+        );
+
+    /// <summary>A provider event, as delivered to the merchant's webhook URL.</summary>
     private sealed record Webhook(
+        string EventId,
+        string Type,
+        DateTimeOffset OccurredAt,
         string ProviderPaymentId,
         string MerchantReference,
-        string Status,
         string? DeclineReason
     );
 

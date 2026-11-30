@@ -19,6 +19,8 @@ const view: SimulationView = {
     hangMs: 10000,
     processingDelayMs: 1000,
     declineCents: 13,
+    duplicateWebhooks: 0,
+    outOfOrderWebhooks: false,
   },
   stats: { paymentRequests: 7, failed: 2, timedOut: 1, replayed: 1 },
 }

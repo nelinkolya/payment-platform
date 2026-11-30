@@ -28,13 +28,18 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
 
     protected PaymentApiFactory Factory { get; private set; } = null!;
 
+    protected SqlServerFixture SqlServer => sqlServer;
+
+    /// <summary>Extra configuration for the API host of this test class.</summary>
+    protected virtual IReadOnlyDictionary<string, string?>? Settings => null;
+
     protected FakePaymentProvider Provider => Factory.Provider;
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public ValueTask InitializeAsync()
     {
-        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name));
+        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name), settings: Settings);
         _ = Factory.Server; // start the host now: applies migrations
         return ValueTask.CompletedTask;
     }
@@ -134,20 +139,29 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         return (await response.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
     }
 
+    /// <summary>
+    /// Delivers a provider event. <paramref name="status"/> is <c>processing</c>, <c>succeeded</c> or
+    /// <c>declined</c>. The event id defaults to the provider's stable one, so sending the same event twice
+    /// is a duplicate delivery; pass <paramref name="eventId"/> to send a distinct event.
+    /// </summary>
     protected async Task<HttpResponseMessage> SendWebhookAsync(
         Guid paymentId,
         string status,
-        string? declineReason = null
+        string? declineReason = null,
+        string? eventId = null
     )
     {
+        var type = "payment." + status;
         using var client = Factory.CreateClient();
         return await client.PostAsJsonAsync(
             "/api/webhooks/provider",
             new
             {
+                eventId = eventId ?? $"{paymentId:N}:{type}",
+                type,
+                occurredAt = DateTimeOffset.UtcNow,
                 providerPaymentId = FakePaymentProvider.ProviderIdFor(paymentId),
                 merchantReference = paymentId,
-                status,
                 declineReason,
             },
             Ct

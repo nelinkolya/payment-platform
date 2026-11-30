@@ -9,8 +9,11 @@ namespace Payment.TestInfrastructure;
 /// <summary>
 /// Hosts Payment.Api in-process against a real SQL Server database, with a fake payment provider.
 /// </summary>
-public sealed class PaymentApiFactory(string paymentsConnectionString, bool migrateOnStartup = true)
-    : WebApplicationFactory<Program>
+public sealed class PaymentApiFactory(
+    string paymentsConnectionString,
+    bool migrateOnStartup = true,
+    IReadOnlyDictionary<string, string?>? settings = null
+) : WebApplicationFactory<Program>
 {
     public FakePaymentProvider Provider { get; } = new();
 
@@ -19,6 +22,10 @@ public sealed class PaymentApiFactory(string paymentsConnectionString, bool migr
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Payments", paymentsConnectionString);
         builder.UseSetting("Database:MigrateOnStartup", migrateOnStartup ? "true" : "false");
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            builder.UseSetting(key, value);
+        }
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IPaymentProviderClient>();

@@ -23,6 +23,8 @@ internal static class Endpoints
                 "/api/webhooks/provider",
                 async (ProviderWebhook webhook, CompletePaymentFromWebhookHandler handler, CancellationToken ct) =>
                 {
+                    // 204 for applied, duplicate and ignored alike: the event is consumed either way, and the
+                    // provider must not keep redelivering it.
                     await handler.HandleAsync(webhook, ct);
                     return TypedResults.NoContent();
                 }

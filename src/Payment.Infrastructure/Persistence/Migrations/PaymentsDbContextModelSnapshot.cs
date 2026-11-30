@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130195819_IdempotencyRecords";
+    public override string LastMigrationId => "20261130211038_OutboxClaimToken";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -93,6 +93,91 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("UX_IdempotencyRecords_Scope");
 
                 b.ToTable("IdempotencyRecords");
+            });
+
+        modelBuilder.Entity("Payment.Application.Messaging.InboxMessage", b =>
+            {
+                b.Property<string>("EventId")
+                    .HasMaxLength(200)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(200)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<DateTimeOffset>("OccurredAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Outcome")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("ReceivedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(50)");
+
+                b.HasKey("EventId");
+
+                b.HasIndex("PaymentId");
+
+                b.ToTable("InboxMessages");
+            });
+
+        modelBuilder.Entity("Payment.Application.Messaging.OutboxMessage", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("int");
+
+                b.Property<Guid?>("ClaimToken")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(500)
+                    .HasColumnType("nvarchar(500)");
+
+                b.Property<DateTimeOffset?>("LockedUntil")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("NextAttemptAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("ProcessedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(50)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NextAttemptAt")
+                    .HasDatabaseName("IX_OutboxMessages_Due")
+                    .HasFilter("[ProcessedAt] IS NULL");
+
+                b.HasIndex("PaymentId");
+
+                b.ToTable("OutboxMessages");
             });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>
@@ -406,6 +491,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Partners.Partner", null)
                     .WithMany()
                     .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Application.Messaging.OutboxMessage", b =>
+            {
+                b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
+                    .WithMany()
+                    .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

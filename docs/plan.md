@@ -224,16 +224,15 @@ Content-Type: application/json
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Created
-    Created --> Reserved
+    [*] --> Reserved
     Reserved --> Processing
+    Reserved --> Unknown
+    Reserved --> Failed
     Processing --> Succeeded
     Processing --> Failed
-    Processing --> Unknown
-    Unknown --> Reconciliation
-    Reconciliation --> Succeeded
-    Reconciliation --> Failed
-    Reconciliation --> Unknown
+    Unknown --> Processing
+    Unknown --> Succeeded
+    Unknown --> Failed
 ```
 
 Timeout не означає Failed: провайдер міг провести платіж, але відповідь втрачена.
@@ -242,8 +241,8 @@ Timeout не означає Failed: провайдер міг провести �
 
 - [x] Затримка відповіді, HTTP 429, 500, 502, 503.
 - [x] Timeout до проведення платежу та після успішного списання.
-- [ ] Повторні та out-of-order webhooks.
-- [ ] Асинхронне підтвердження платежу.
+- [x] Повторні та out-of-order webhooks.
+- [x] Асинхронне підтвердження платежу.
 - [x] Idempotency key та пошук платежу за стабільним ідентифікатором.
 - [ ] `POST /payments/{id}/refund`.
 - [x] `PUT /simulation/settings` + UI для керування симуляціями.
@@ -253,15 +252,15 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] HttpClientFactory.
 - [x] Retry з exponential backoff, jitter, Retry-After та стабільним ключем; бізнес-відмови не повторювати.
 - [x] Circuit breaker.
-- [ ] Transactional Outbox та Inbox для webhooks.
+- [x] Transactional Outbox та Inbox для webhooks.
 - [ ] Reconciliation job (Hangfire).
-- [ ] Duplicate та out-of-order events; допустимі переходи статусів.
+- [x] Duplicate та out-of-order events; допустимі переходи статусів.
 - [ ] Correlation ID між API, Hangfire та provider (OpenTelemetry).
 - [ ] Immutable ledger та компенсаційні операції.
 - [ ] Ідемпотентна фіналізація платежу і ledger entries.
-- [ ] Тести duplicate webhook та provider timeout — у PR pipeline. (Provider timeout — `tests/ProviderTests`, фаза 4a.)
+- [x] Тести duplicate webhook та provider timeout — у PR pipeline. (Provider timeout — `tests/ProviderTests`, 4a; duplicate / out-of-order — `ProviderEventTests`, `ConcurrentPaymentTests`, Playwright, 4b.)
 
-Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks; **4c** — reconciliation (Hangfire); **4d** — ledger, refund, correlation ID, crash-сценарій.
+Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks ([ADR 0006](adr/0006-outbox-inbox.md), [scenarios/outbox-inbox.md](scenarios/outbox-inbox.md)); **4c** — reconciliation (Hangfire); **4d** — ledger, refund, correlation ID, crash-сценарій.
 
 Ключовий сценарій: провайдер списав гроші, але сервіс упав до збереження результату. Після відновлення — одне фактичне списання і один фінансовий запис.
 
@@ -387,4 +386,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 4b: Transactional Outbox (події про зміну платежу пишуться в ту саму транзакцію) та Inbox для webhooks провайдера; провайдер навчиться надсилати дублікати й події не в тому порядку, а API — приймати кожну подію рівно один раз і відкидати недопустимі переходи статусів.
+Фаза 4c: Hangfire (окрема база `HangfireDb`) і reconciliation job — для платежів у `Unknown` і тих, чиї outbox-повідомлення «gave up», запитати провайдера `GET /payments?merchantReference=` і довести платіж до рішення; чистка прострочених idempotency-ключів, оброблених outbox / inbox записів.

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Payment.Application.Idempotency;
+using Payment.Application.Messaging;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
@@ -23,6 +24,10 @@ public interface IApplicationDbContext
     DbSet<CustomerPayment> Payments { get; }
 
     DbSet<IdempotencyRecord> IdempotencyRecords { get; }
+
+    DbSet<OutboxMessage> OutboxMessages { get; }
+
+    DbSet<InboxMessage> InboxMessages { get; }
 
     ChangeTracker ChangeTracker { get; }
 

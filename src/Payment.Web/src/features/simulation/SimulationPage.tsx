@@ -32,6 +32,8 @@ const schema = z.object({
   hangMs: int(0, 120_000),
   processingDelayMs: int(0, 600_000),
   declineCents: int(0, 99),
+  duplicateWebhooks: int(0, 10),
+  outOfOrderWebhooks: z.boolean(),
 })
 
 type FormInput = z.input<typeof schema>
@@ -159,6 +161,18 @@ export function SimulationPage() {
           <label>
             Decline amounts ending in cents
             <input type="number" {...register('declineCents')} />
+          </label>
+        </fieldset>
+
+        <fieldset className="plain">
+          <legend>Webhooks</legend>
+          <label>
+            Extra copies of each event
+            <input type="number" {...register('duplicateWebhooks')} />
+          </label>
+          <label className="inline">
+            <input type="checkbox" {...register('outOfOrderWebhooks')} />
+            Deliver the outcome before “processing” (out of order)
           </label>
         </fieldset>
 
