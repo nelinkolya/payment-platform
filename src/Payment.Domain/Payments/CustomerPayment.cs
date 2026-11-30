@@ -77,6 +77,21 @@ public sealed class CustomerPayment
     }
 
     /// <summary>
+    /// Creates a payment whose amount the caller has already reserved on the obligation atomically in the
+    /// database (ADR 0004). Must be saved in the same transaction as that reservation.
+    /// </summary>
+    public static CustomerPayment CreateReserved(
+        int partnerId,
+        int obligationId,
+        int operatorId,
+        Money amount,
+        DateTimeOffset now
+    ) =>
+        amount.IsPositive
+            ? new CustomerPayment(Guid.CreateVersion7(now), partnerId, obligationId, operatorId, amount, now)
+            : throw new DomainException("invalid_amount", "Payment amount must be positive.");
+
+    /// <summary>
     /// Applies the provider's final result. Returns false if the payment is already final
     /// (a duplicate or late webhook), in which case nothing changes.
     /// </summary>

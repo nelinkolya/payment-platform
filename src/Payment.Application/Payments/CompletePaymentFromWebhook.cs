@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
@@ -16,15 +15,14 @@ public sealed record ProviderWebhook(
 );
 
 /// <summary>
-/// POST /api/webhooks/provider. Duplicate or late webhooks for a final payment are ignored.
+/// POST /api/webhooks/provider. Duplicate or late webhooks for a final payment are ignored (204).
 /// </summary>
 /// <remarks>
-/// Phase 1: no inbox, no signature, no ordering guarantees — phase 4. The obligation is updated by
-/// read → modify → SaveChanges, the same naive pattern as payment creation (phase 2).
+/// Concurrency-safe through <see cref="PaymentCompletion"/>. Still phase 1 otherwise: no inbox, no
+/// signature, no ordering guarantees (phase 4).
 /// </remarks>
 public sealed partial class CompletePaymentFromWebhookHandler(
-    IApplicationDbContext db,
-    TimeProvider time,
+    PaymentCompletion completion,
     ILogger<CompletePaymentFromWebhookHandler> logger
 )
 {
@@ -44,28 +42,20 @@ public sealed partial class CompletePaymentFromWebhookHandler(
             ),
         };
 
-        var payment = await db.Payments.SingleOrDefaultAsync(p => p.Id == webhook.MerchantReference, cancellationToken)
-            ?? throw new NotFoundException($"Payment {webhook.MerchantReference} was not found.");
-
-        var obligation = await db.Obligations.SingleAsync(o => o.Id == payment.ObligationId, cancellationToken);
-
-        var changed = payment.Complete(
-            obligation,
+        var changed = await completion.CompleteAsync(
+            webhook.MerchantReference,
             succeeded,
             webhook.ProviderPaymentId,
             webhook.DeclineReason,
-            time.GetUtcNow()
+            cancellationToken
         );
 
         if (!changed)
         {
-            LogIgnored(logger, payment.Id, payment.Status);
-            return;
+            LogIgnored(logger, webhook.MerchantReference);
         }
-
-        await db.SaveChangesAsync(cancellationToken);
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Ignored webhook for payment {PaymentId}: already {Status}")]
-    private static partial void LogIgnored(ILogger logger, Guid paymentId, Domain.Payments.PaymentStatus status);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Ignored webhook for payment {PaymentId}: already final")]
+    private static partial void LogIgnored(ILogger logger, Guid paymentId);
 }

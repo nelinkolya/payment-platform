@@ -22,6 +22,8 @@ src/MockPaymentProvider     separate service with its own database (port 5090)
 src/Payment.Web             React + TypeScript + Vite + TanStack Query (port 5180, proxies /api and /health)
 tests/UnitTests             xUnit v3, no I/O
 tests/IntegrationTests      xUnit v3 + Testcontainers.MsSql (real SQL Server, never EF InMemory)
+tests/ConcurrencyTests      concurrent HTTP races on real SQL Server (PR pipeline) + Investigation/ (explicit, slow)
+tests/TestInfrastructure    shared fixtures: SQL Server container, API host, fake provider, Concurrently.RunAsync
 tests/EndToEndTests         Playwright; starts Api, MockPaymentProvider and the web app itself
 ```
 
@@ -32,6 +34,7 @@ docker compose up -d                                  # SQL Server :14330 (Payme
 dotnet build                                          # warnings are errors
 dotnet test --project tests/UnitTests
 dotnet test --project tests/IntegrationTests          # needs Docker (DOCKER_HOST is honoured)
+dotnet test --project tests/ConcurrencyTests          # regression races; add `-- --explicit only` for the 12-approach investigation
 dotnet run --project src/Payment.Api                  # applies migrations on start (Development)
 dotnet run --project src/MockPaymentProvider          # port 5090; amounts ending in .13 are declined
 dotnet ef migrations add <Name> --project src/Payment.Infrastructure --startup-project src/Payment.Api --output-dir Persistence/Migrations
@@ -47,6 +50,7 @@ Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project wi
 - **.NET:** `net11.0`, nullable enabled, warnings are errors, central package management (`Directory.Packages.props` — add versions there, never in a `.csproj`). Only nuget.org (`nuget.config`).
 - **Money:** always `Payment.Domain.Money` / `decimal(19,2)`. Never round an incoming amount; reject more than two decimal places (ADR 0003).
 - **Balance:** `Outstanding`, `Reserved`, `Available = Outstanding − Reserved` with the transitions in spec §3. A timeout is `Unknown`, never `Failed`.
+- **Balance concurrency (ADR 0004):** never load an obligation and save a changed balance without a lock. Reserve through `IObligationBalances.TryReserveAsync` (atomic conditional UPDATE); complete payments through `PaymentCompletion` (UPDLOCK on the obligation, then the domain). Any new balance-changing path gets a test in `tests/ConcurrencyTests`.
 - **Transactions:** reserve + create payment (+ outbox) in one local transaction; never hold a transaction open across an HTTP call to the provider.
 - **No hidden retries:** no `EnableRetryOnFailure`. Retries are explicit and visible.
 - **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in America/New_York (Jacksonville, FL); working days follow the US Federal Reserve holiday calendar.

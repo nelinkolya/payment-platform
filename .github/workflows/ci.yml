@@ -52,6 +52,11 @@ jobs:
       - name: Integration tests
         run: dotnet test --project tests/IntegrationTests --no-build -c Release
 
+      # Concurrent HTTP races against real SQL Server (docs/scenarios/lost-update.md).
+      # The explicit investigation is not run here.
+      - name: Concurrency tests
+        run: dotnet test --project tests/ConcurrencyTests --no-build -c Release
+
   frontend:
     name: Frontend
     runs-on: ubuntu-latest

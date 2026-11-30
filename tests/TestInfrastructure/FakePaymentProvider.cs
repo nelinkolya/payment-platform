@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using Payment.Application.Abstractions;
 using Payment.Domain;
 
-namespace Payment.IntegrationTests.Infrastructure;
+namespace Payment.TestInfrastructure;
 
 /// <summary>
 /// Stands in for MockPaymentProvider. Accepts every payment unless told otherwise;

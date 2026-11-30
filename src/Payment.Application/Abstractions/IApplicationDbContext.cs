@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
@@ -21,6 +22,8 @@ public interface IApplicationDbContext
     DbSet<CustomerPayment> Payments { get; }
 
     ChangeTracker ChangeTracker { get; }
+
+    DatabaseFacade Database { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

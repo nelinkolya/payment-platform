@@ -9,6 +9,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
+        services.AddScoped<PaymentCompletion>();
         services.AddScoped<CreatePaymentHandler>();
         services.AddScoped<CompletePaymentFromWebhookHandler>();
         services.AddScoped<PaymentQueries>();

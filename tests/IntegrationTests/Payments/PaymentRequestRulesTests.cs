@@ -4,7 +4,7 @@ using Payment.Application.Common;
 using Payment.Application.Payments;
 using Payment.Domain;
 using Payment.Domain.Payments;
-using Payment.IntegrationTests.Infrastructure;
+using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
 
@@ -55,6 +55,22 @@ public sealed class PaymentRequestRulesTests(SqlServerFixture sqlServer) : ApiTe
         Assert.Equal("validation_failed", await ProblemCodeAsync(malformed));
         Assert.Equal(HttpStatusCode.BadRequest, badStatus.StatusCode);
         Assert.Equal("validation_failed", await ProblemCodeAsync(badStatus));
+    }
+
+    [Fact]
+    public async Task Amounts_near_the_decimal_19_2_limit_are_reserved_without_overflow()
+    {
+        // Above decimal(18,2), the default for an untyped decimal SQL parameter.
+        var obligationId = await CreateObligationAsync(20_000_000_000_000_000.00m);
+        using var client = ClientFor();
+
+        using var response = await PostPaymentAsync(client, obligationId, 15_000_000_000_000_000.55m);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(
+            Money.FromDecimal(15_000_000_000_000_000.55m),
+            (await ReadObligationAsync(obligationId)).ReservedAmount
+        );
     }
 
     [Fact]

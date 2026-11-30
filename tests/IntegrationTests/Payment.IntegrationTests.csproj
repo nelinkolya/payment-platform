@@ -1,12 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Payment.Api\Payment.Api.csproj" />
-    <ProjectReference Include="..\..\src\Payment.Infrastructure\Payment.Infrastructure.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
-    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
-    <PackageReference Include="Testcontainers.MsSql" />
+    <ProjectReference Include="..\TestInfrastructure\Payment.TestInfrastructure.csproj" />
   </ItemGroup>
 </Project>

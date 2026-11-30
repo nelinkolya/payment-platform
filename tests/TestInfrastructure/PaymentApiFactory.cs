@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
 
-namespace Payment.IntegrationTests.Infrastructure;
+namespace Payment.TestInfrastructure;
 
 /// <summary>
 /// Hosts Payment.Api in-process against a real SQL Server database, with a fake payment provider.

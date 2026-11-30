@@ -8,7 +8,9 @@
     <Project Path="src/Payment.ServiceDefaults/Payment.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/ConcurrencyTests/Payment.ConcurrencyTests.csproj" />
     <Project Path="tests/IntegrationTests/Payment.IntegrationTests.csproj" />
+    <Project Path="tests/TestInfrastructure/Payment.TestInfrastructure.csproj" />
     <Project Path="tests/UnitTests/Payment.UnitTests.csproj" />
   </Folder>
 </Solution>
