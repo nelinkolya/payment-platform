@@ -132,11 +132,11 @@ payment-platform/
 
 ### Фаза 1. Тонкий вертикальний зріз
 
-- [ ] Backend: Customer, Obligation, Payment; `POST /api/payments` — навмисно наївно (Read → Modify → SaveChanges).
-- [ ] Mock provider: `POST /payments`, `GET /payments/{id}`, success / decline, webhook до API.
-- [ ] React: список платежів (TanStack Query), діалог створення (React Hook Form), фільтри та пагінація в URL search params.
-- [ ] Перший E2E: створити платіж в UI → провайдер → webhook → статус в UI.
-- [ ] Playwright smoke test у CI.
+- [x] Backend: Customer, Obligation, Payment; `POST /api/payments` — навмисно наївно (Read → Modify → SaveChanges).
+- [x] Mock provider: `POST /payments`, `GET /payments/{id}`, success / decline, webhook до API.
+- [x] React: список платежів (TanStack Query), діалог створення (React Hook Form), фільтри та пагінація в URL search params.
+- [x] Перший E2E: створити платіж в UI → провайдер → webhook → статус в UI.
+- [x] Playwright smoke test у CI.
 
 ### Фаза 2. Concurrency та цілісність даних
 
@@ -164,6 +164,7 @@ WHERE Id = @Id AND AvailableAmount >= @Amount;
 - [ ] Резервування і створення платежу — в одній локальній транзакції до виклику провайдера; не тримати транзакцію під час HTTP-виклику.
 - [ ] Звільняти резерв лише після підтвердженої невдачі; успішний платіж фіналізує резерв.
 - [ ] Дослідити, чому CHECK constraint не усуває lost update та подвійне списання.
+- [ ] Гонка webhook ↔ POST на одне зобов'язання: обидва роблять read → modify → SaveChanges, тож один затирає зміну іншого; наступний webhook отримує 409 `reservation_mismatch`, і платіж назавжди лишається `Processing`. Відтворити тестом.
 - [ ] Порівняти READ COMMITTED, READ COMMITTED SNAPSHOT, SNAPSHOT, SERIALIZABLE; поведінка при deadlock (error 1205).
 - [ ] Порівняльна таблиця підходів (коректність, latency, deadlocks) у `docs/scenarios/`.
 - [ ] Regression test (10 конкурентних запитів) — у PR pipeline в тому ж PR, що виправляє bug.
@@ -380,4 +381,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 1: тонкий вертикальний зріз — Customer, Obligation, Payment, перший EF Core migration, наївний `POST /api/payments`, mock provider із success / decline та webhook, список платежів і діалог створення в React, Playwright smoke test у CI. Критерії приймання — [spec §10](spec.md#10-критерії-приймання-фази-1-вертикальний-зріз).
+Фаза 2: відтворити lost update тестом (п'ять конкурентних платежів по $300 на борг $1000 мають дати рівно три прийнятих), потім порівняти виправлення з таблиці фази 2. Точки наївності, які фаза 1 залишила навмисно, позначені коментарями в `Obligation`, `CreatePaymentHandler`, `CompletePaymentFromWebhookHandler` та `ObligationConfiguration`.

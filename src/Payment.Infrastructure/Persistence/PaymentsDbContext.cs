@@ -1,12 +1,28 @@
 using Microsoft.EntityFrameworkCore;
+using Payment.Application.Abstractions;
+using Payment.Domain;
+using Payment.Domain.Customers;
+using Payment.Domain.Obligations;
+using Payment.Domain.Partners;
+using Payment.Domain.Payments;
 
 namespace Payment.Infrastructure.Persistence;
 
-/// <summary>
-/// The Payment Management database. Entities are added from phase 1 onwards.
-/// </summary>
-public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options) : DbContext(options)
+/// <summary>The Payment Management database (PaymentDb).</summary>
+public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> options)
+    : DbContext(options),
+        IApplicationDbContext
 {
+    public DbSet<Partner> Partners => Set<Partner>();
+
+    public DbSet<Operator> Operators => Set<Operator>();
+
+    public DbSet<Customer> Customers => Set<Customer>();
+
+    public DbSet<Obligation> Obligations => Set<Obligation>();
+
+    public DbSet<CustomerPayment> Payments => Set<CustomerPayment>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -17,7 +33,12 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
 
-        // Every decimal is money unless configured otherwise: decimal(19,2), see ADR 0003.
+        // Money and every decimal: decimal(19,2), see ADR 0003.
+        configurationBuilder.Properties<Money>().HaveConversion<MoneyConverter>().HavePrecision(19, 2);
         configurationBuilder.Properties<decimal>().HavePrecision(19, 2);
+
+        // Enums as readable strings: status columns are read in SQL during investigations.
+        configurationBuilder.Properties<PaymentStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<ObligationStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
 }

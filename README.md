@@ -19,14 +19,16 @@ ASP.NET Core (.NET 11), EF Core, SQL Server, Hangfire, SignalR · React, TypeScr
 
 ```bash
 docker compose up -d                       # SQL Server на :14330 (3 бази) + Aspire Dashboard на :18888
-dotnet run --project src/Payment.Api       # http://localhost:5080  (/health/live, /health/ready)
-cd src/Payment.Web && npm ci && npm run dev  # http://localhost:5173
+dotnet run --project src/Payment.Api       # http://localhost:5080  (міграції застосовуються при старті)
+dotnet run --project src/MockPaymentProvider  # http://localhost:5090
+cd src/Payment.Web && npm ci && npm run dev  # http://localhost:5180
 ```
 
 Якщо Docker працює на іншій машині, перевизначте адреси через user secrets (вони спільні для API і провайдера):
 
 ```bash
 dotnet user-secrets set --project src/Payment.Api "ConnectionStrings:Payments" "Server=<docker-host>,14330;Database=PaymentDb;User Id=sa;Password=Payment_Dev_Passw0rd;TrustServerCertificate=True"
+dotnet user-secrets set --project src/Payment.Api "ConnectionStrings:Provider" "Server=<docker-host>,14330;Database=ProviderDb;User Id=sa;Password=Payment_Dev_Passw0rd;TrustServerCertificate=True"
 dotnet user-secrets set --project src/Payment.Api "OTEL_EXPORTER_OTLP_ENDPOINT" "http://<docker-host>:4317"
 ```
 
@@ -38,6 +40,7 @@ dotnet user-secrets set --project src/Payment.Api "OTEL_EXPORTER_OTLP_ENDPOINT" 
 dotnet test                                     # усі .NET тести (integration піднімають SQL Server у Testcontainers)
 dotnet test --project tests/UnitTests           # лише unit
 cd src/Payment.Web && npm run test:run          # frontend
+cd tests/EndToEndTests && npm ci && npx playwright install chromium && npx playwright test   # E2E
 ```
 
-CI (`.github/workflows/ci.yml`) на кожен PR: перевірка форматування, build, unit і integration тести, typecheck, lint, тести й build фронтенду.
+CI (`.github/workflows/ci.yml`) на кожен PR: перевірка форматування, build, unit і integration тести, typecheck, lint, тести й build фронтенду, Playwright E2E зі справжнім SQL Server.

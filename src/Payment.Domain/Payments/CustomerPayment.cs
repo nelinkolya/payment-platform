@@ -1,0 +1,124 @@
+namespace Payment.Domain.Payments;
+
+/// <summary>An intent to repay part or all of an obligation (spec §4).</summary>
+/// <remarks>
+/// Not called <c>Payment</c>: that name is the root namespace of the solution and would make
+/// every <c>Payment.*</c> reference ambiguous.
+/// </remarks>
+public sealed class CustomerPayment
+{
+    public const int MaxFailureReasonLength = 200;
+
+    private CustomerPayment() { }
+
+    private CustomerPayment(
+        Guid id,
+        int partnerId,
+        int obligationId,
+        int createdByOperatorId,
+        Money amount,
+        DateTimeOffset createdAt
+    )
+    {
+        Id = id;
+        PartnerId = partnerId;
+        ObligationId = obligationId;
+        CreatedByOperatorId = createdByOperatorId;
+        Amount = amount;
+        Currency = Money.Currency;
+        Status = PaymentStatus.Reserved;
+        CreatedAt = createdAt;
+        UpdatedAt = createdAt;
+    }
+
+    public Guid Id { get; private set; }
+
+    public int PartnerId { get; private set; }
+
+    public int ObligationId { get; private set; }
+
+    public int CreatedByOperatorId { get; private set; }
+
+    public Money Amount { get; private set; }
+
+    public string Currency { get; private set; } = null!;
+
+    public PaymentStatus Status { get; private set; }
+
+    /// <summary>The provider's identifier, known once the provider has accepted the payment.</summary>
+    public string? ProviderPaymentId { get; private set; }
+
+    public string? FailureReason { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    public DateTimeOffset UpdatedAt { get; private set; }
+
+    /// <summary>
+    /// Creates a payment and reserves its amount on the obligation. Both must be saved together.
+    /// </summary>
+    public static CustomerPayment Create(
+        Obligations.Obligation obligation,
+        int operatorId,
+        Money amount,
+        DateTimeOffset now
+    )
+    {
+        ArgumentNullException.ThrowIfNull(obligation);
+        obligation.Reserve(amount);
+        return new CustomerPayment(
+            Guid.CreateVersion7(now),
+            obligation.PartnerId,
+            obligation.Id,
+            operatorId,
+            amount,
+            now
+        );
+    }
+
+    /// <summary>
+    /// Applies the provider's final result. Returns false if the payment is already final
+    /// (a duplicate or late webhook), in which case nothing changes.
+    /// </summary>
+    /// <remarks>
+    /// Accepted from any non-final state: a fast webhook can arrive before the Processing status
+    /// is saved, and Unknown payments are completed by a late webhook. Ordering is explored in phase 4.
+    /// </remarks>
+    public bool Complete(
+        Obligations.Obligation obligation,
+        bool succeeded,
+        string? providerPaymentId,
+        string? failureReason,
+        DateTimeOffset now
+    )
+    {
+        ArgumentNullException.ThrowIfNull(obligation);
+        if (obligation.Id != ObligationId)
+        {
+            throw new ArgumentException("The obligation does not belong to this payment.", nameof(obligation));
+        }
+
+        if (Status.IsFinal())
+        {
+            return false;
+        }
+
+        if (succeeded)
+        {
+            obligation.SettleReserved(Amount);
+            Status = PaymentStatus.Succeeded;
+        }
+        else
+        {
+            obligation.ReleaseReserved(Amount);
+            Status = PaymentStatus.Failed;
+            FailureReason = failureReason is { Length: > MaxFailureReasonLength }
+                ? failureReason[..MaxFailureReasonLength]
+                : failureReason;
+        }
+
+        ProviderPaymentId ??= providerPaymentId;
+        UpdatedAt = now;
+        return true;
+    }
+}

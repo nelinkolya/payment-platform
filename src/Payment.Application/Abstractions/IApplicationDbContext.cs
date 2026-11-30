@@ -1,0 +1,26 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Payment.Domain.Customers;
+using Payment.Domain.Obligations;
+using Payment.Domain.Partners;
+using Payment.Domain.Payments;
+
+namespace Payment.Application.Abstractions;
+
+/// <summary>The Payment Management database as seen by use cases.</summary>
+public interface IApplicationDbContext
+{
+    DbSet<Partner> Partners { get; }
+
+    DbSet<Operator> Operators { get; }
+
+    DbSet<Customer> Customers { get; }
+
+    DbSet<Obligation> Obligations { get; }
+
+    DbSet<CustomerPayment> Payments { get; }
+
+    ChangeTracker ChangeTracker { get; }
+
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+}

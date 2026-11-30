@@ -74,3 +74,67 @@ jobs:
       - run: npm run lint
       - run: npm run test:run
       - run: npm run build
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Payment_Ci_Passw0rd
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Payment_Ci_Passw0rd -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CI: "true"
+      # Both services create their databases through EF Core migrations on start (Development profile).
+      ConnectionStrings__Payments: Server=localhost,1433;Database=PaymentDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      ConnectionStrings__Provider: Server=localhost,1433;Database=ProviderDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      # No telemetry collector in CI.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            src/Payment.Web/package-lock.json
+            tests/EndToEndTests/package-lock.json
+
+      - name: Build .NET services
+        run: dotnet build src/Payment.Api && dotnet build src/MockPaymentProvider
+
+      - name: Install web dependencies
+        run: npm ci --prefix src/Payment.Web
+
+      - name: Install Playwright
+        working-directory: tests/EndToEndTests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright
+        working-directory: tests/EndToEndTests
+        run: npx playwright test
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            tests/EndToEndTests/playwright-report
+            tests/EndToEndTests/test-results
+          retention-days: 7
