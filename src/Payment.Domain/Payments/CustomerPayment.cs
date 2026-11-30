@@ -113,7 +113,7 @@ public sealed class CustomerPayment
             throw new ArgumentException("The obligation does not belong to this payment.", nameof(obligation));
         }
 
-        if (Status.IsFinal())
+        if (!Status.CanMoveTo(succeeded ? PaymentStatus.Succeeded : PaymentStatus.Failed))
         {
             return false;
         }

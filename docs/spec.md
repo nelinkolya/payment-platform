@@ -59,10 +59,11 @@
 
 ## 4. Payment
 
-Стан: `Created → Reserved → Processing → Succeeded | Failed | Unknown`, `Unknown → Reconciliation → Succeeded | Failed | Unknown`. Діаграма — у [plan.md](plan.md#фаза-4-payment-processing-та-distributed-systems).
+Стан: `Reserved → Processing → Succeeded | Failed`; невизначена відповідь провайдера — `Reserved → Unknown`, далі `Unknown → Processing | Succeeded | Failed` (повтор, webhook або reconciliation). Діаграма — у [plan.md](plan.md#фаза-4-payment-processing-та-distributed-systems).
 
-- Кінцеві стани: `Succeeded`, `Failed`. З кінцевого стану переходів немає. Повторна чи запізніла подія для платежу в кінцевому стані ігнорується й логується (фаза 4).
-- Фаза 1 реалізує спрощений шлях: `Reserved → Processing → Succeeded | Failed` через webhook провайдера. Якщо провайдер не дав визначеної відповіді (timeout, 5xx, мережа) — `Unknown` з резервом; запізнілий webhook завершує такий платіж. Відмова провайдера (4xx) — одразу `Failed`.
+- Кінцеві стани: `Succeeded`, `Failed`. З кінцевого стану переходів немає.
+- Допустимі переходи: `Reserved → Processing | Unknown | Succeeded | Failed`, `Unknown → Processing | Succeeded | Failed`, `Processing → Succeeded | Failed`. Будь-яка інша зміна (пізній `processing` після рішення, друге рішення, `Processing → Unknown`) відкидається. Кожна подія провайдера обробляється рівно один раз за своїм `eventId` (Inbox, ADR 0006).
+- Відправка провайдеру — повідомлення Transactional Outbox у транзакції створення платежу (ADR 0006): відправляється одразу після коміту, а фоновий worker підбирає все пропущене. Невизначена відповідь провайдера — `Unknown` з резервом і повтор із тим самим ключем; запізнілий webhook або успішний повтор завершує такий платіж. Визначена відмова провайдера (4xx) — `Failed`.
 - Контракт провайдера — [api-contracts/mock-provider.md](api-contracts/mock-provider.md).
 - Кожна спроба у провайдера — окремий `PaymentAttempt` зі стабільним ключем ідемпотентності для провайдера (фаза 4).
 

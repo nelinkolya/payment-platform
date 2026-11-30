@@ -48,6 +48,12 @@ public sealed record SimulationSettings
     /// <summary>Amounts whose cents equal this value are declined with <c>insufficient_funds</c>.</summary>
     public int DeclineCents { get; init; } = 13;
 
+    /// <summary>Every webhook event is delivered this many extra times (same event id).</summary>
+    public int DuplicateWebhooks { get; init; }
+
+    /// <summary>Deliver the final event before <c>payment.processing</c>, so the earlier event arrives late.</summary>
+    public bool OutOfOrderWebhooks { get; init; }
+
     public static readonly int[] AllowedFailureStatusCodes = [400, 429, 500, 502, 503];
 
     public Dictionary<string, string[]> Validate()
@@ -96,6 +102,11 @@ public sealed record SimulationSettings
         if (DeclineCents is < 0 or > 99)
         {
             errors[nameof(DeclineCents)] = ["0..99"];
+        }
+
+        if (DuplicateWebhooks is < 0 or > 10)
+        {
+            errors[nameof(DuplicateWebhooks)] = ["0..10"];
         }
 
         return errors;

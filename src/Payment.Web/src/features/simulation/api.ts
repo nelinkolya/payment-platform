@@ -13,6 +13,8 @@ export interface SimulationSettings {
   hangMs: number
   processingDelayMs: number
   declineCents: number
+  duplicateWebhooks: number
+  outOfOrderWebhooks: boolean
 }
 
 export interface SimulationStats {

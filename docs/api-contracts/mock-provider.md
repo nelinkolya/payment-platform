@@ -2,7 +2,7 @@
 
 Окремий сервіс (`src/MockPaymentProvider`, порт 5090, база `ProviderDb`), що імітує зовнішнього платіжного провайдера. Payment API звертається до нього лише через HTTP, а результат отримує webhook-ом.
 
-Стан на фазу 4a. Дублікати й out-of-order webhooks — фаза 4b, refund — 4d.
+Стан на фазу 4b. Refund — фаза 4d.
 
 ## `POST /payments`
 
@@ -72,23 +72,29 @@ Content-Type: application/json
 
 Черга обробки в пам'яті. Після перезапуску провайдер повторно ставить у чергу всі `pending` платежі та платежі з недоставленим webhook-ом.
 
-## Webhook до Payment API
+## Webhook-и до Payment API
 
-`POST {Simulation:WebhookUrl}` (за замовчуванням `http://localhost:5080/api/webhooks/provider`):
+На кожен платіж провайдер надсилає дві **події** на `POST {Simulation:WebhookUrl}` (за замовчуванням `http://localhost:5080/api/webhooks/provider`): спершу `payment.processing`, потім рішення.
 
 ```json
 {
+  "eventId": "01a22d9c24267210b8b324802d274ad1:payment.succeeded",
+  "type": "payment.succeeded",
+  "occurredAt": "2026-11-30T17:58:58.52+00:00",
   "providerPaymentId": "01a22d9c-2426-7210-b8b3-24802d274ad1",
   "merchantReference": "01a22d9c-23ae-7f1e-84fb-f0e4a1fc673b",
-  "status": "succeeded",
   "declineReason": null
 }
 ```
 
+- `type`: `payment.processing`, `payment.succeeded`, `payment.declined` (з `declineReason`).
+- **`eventId` стабільний**: повторна доставка тієї самої події має той самий id. Саме так мерчант розпізнає дублікат.
+- Доставка at-least-once. Симуляції: `duplicateWebhooks` — кожна подія надсилається ще N разів; `outOfOrderWebhooks` — рішення приходить раніше за `payment.processing`.
+
 Payment API відповідає:
 
-- **204**, зокрема на повторний webhook для вже завершеного платежу (він ігнорується);
-- **404**, якщо платежу немає;
-- **400**, якщо `status` невідомий.
+- **204** — подію спожито: застосовано, дублікат або відкинуто машиною станів (ADR 0006);
+- **404** — платежу немає (подію не спожито, її можна доставити пізніше);
+- **400** — невалідна подія.
 
-Провайдер робить одну спробу доставки, без повторів і без підпису (фаза 4).
+Провайдер робить одну спробу доставки кожної копії, без підпису. Недоставлені події повторно відправляються після перезапуску провайдера.

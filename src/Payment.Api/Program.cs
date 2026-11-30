@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Api;
+using Payment.Api.Background;
 using Payment.Api.Identity;
 using Payment.Application;
 using Payment.Application.Common;
@@ -17,6 +18,7 @@ builder.Services.AddScoped<Payment.Application.Abstractions.ICurrentIdentity>(sp
     sp.GetRequiredService<CurrentIdentity>()
 );
 builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
+builder.Services.AddHostedService<OutboxWorker>();
 
 // Throw binding failures in every environment so they get the same ProblemDetails `code` as other 400s.
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(options =>

@@ -40,7 +40,11 @@ public sealed class PaymentCompletion(IApplicationDbContext db, IObligationBalan
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new NotFoundException($"Payment {paymentId} was not found.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Joins the caller's transaction if there is one (the webhook inbox), otherwise owns its own.
+        var ownTransaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+        await using var _ = ownTransaction;
 
         var obligation = await balances.LockAsync(obligationId, cancellationToken)
             ?? throw new InvalidOperationException($"Obligation {obligationId} of payment {paymentId} is missing.");
@@ -54,7 +58,11 @@ public sealed class PaymentCompletion(IApplicationDbContext db, IObligationBalan
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
+        if (ownTransaction is not null)
+        {
+            await ownTransaction.CommitAsync(CancellationToken.None);
+        }
+
         return changed;
     }
 }
