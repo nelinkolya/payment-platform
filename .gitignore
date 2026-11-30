@@ -498,4 +498,6 @@ test-results/
 .env
 .env.*
 !.env.example
+# Shared Claude Code config is versioned (overrides global ignore); local settings are not
+!.claude/
 .claude/settings.local.json
