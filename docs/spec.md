@@ -83,7 +83,8 @@
 ## 6. Час
 
 - Усі мітки часу — UTC, `datetimeoffset` у БД, ISO 8601 в API.
-- Бізнес-дати (дата платежу за графіком, робочі дні) — `DateOnly` у часовому поясі **Europe/Kyiv**.
+- Бізнес-дати (дата платежу за графіком, робочі дні) — `DateOnly` у часовому поясі **America/New_York**: умовне розташування бізнесу — Джексонвіл, Флорида (Eastern Time, з переходом на літній час).
+- Робочі дні — понеділок–п'ятниця, крім свят Federal Reserve (календар банківських днів США: New Year's Day, MLK Day, Presidents Day, Memorial Day, Juneteenth, Independence Day, Labor Day, Columbus Day, Veterans Day, Thanksgiving, Christmas). Свята зберігаються в таблиці `BankHolidays`, а не обчислюються в коді.
 - Поточний час береться лише через `TimeProvider`, щоб тести його контролювали.
 
 ## 7. База даних

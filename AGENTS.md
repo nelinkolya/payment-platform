@@ -45,7 +45,7 @@ Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project wi
 - **Balance:** `Outstanding`, `Reserved`, `Available = Outstanding − Reserved` with the transitions in spec §3. A timeout is `Unknown`, never `Failed`.
 - **Transactions:** reserve + create payment (+ outbox) in one local transaction; never hold a transaction open across an HTTP call to the provider.
 - **No hidden retries:** no `EnableRetryOnFailure`. Retries are explicit and visible.
-- **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in Europe/Kyiv.
+- **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in America/New_York (Jacksonville, FL); working days follow the US Federal Reserve holiday calendar.
 - **Errors:** RFC 9457 ProblemDetails with a stable `code`.
 - **Tests:** every fixed bug gets a regression test in the same PR. Concurrency tests start requests together deterministically (`Barrier` / `TaskCompletionSource`, separate DbContexts or HTTP clients) — never rely on `Task.Delay` to provoke a race. Assert HTTP responses and the final database state.
 - **Frontend:** server state lives in TanStack Query only (never copied into a client store); applied filters and pagination in URL search params; forms with React Hook Form. Query keys come from per-feature key factories (see `features/system/useApiHealth.ts`).
