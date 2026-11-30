@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
+using Payment.Application.Idempotency;
 using Payment.Domain;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
@@ -23,6 +24,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 
     public DbSet<CustomerPayment> Payments => Set<CustomerPayment>();
 
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -44,5 +47,6 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         // Enums as readable strings: status columns are read in SQL during investigations.
         configurationBuilder.Properties<PaymentStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<ObligationStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<IdempotencyStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
 }

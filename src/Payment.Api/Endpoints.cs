@@ -1,4 +1,7 @@
+using System.Text;
+using Microsoft.AspNetCore.Mvc;
 using Payment.Api.Identity;
+using Payment.Application.Idempotency;
 using Payment.Application.Identities;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
@@ -49,11 +52,43 @@ internal static class Endpoints
             .WithName("GetPayment");
         payments.MapPost(
             "/",
-            async (CreatePaymentCommand command, CreatePaymentHandler handler, CancellationToken ct) =>
-            {
-                var payment = await handler.HandleAsync(command, ct);
-                return TypedResults.CreatedAtRoute(payment, "GetPayment", new { id = payment.Id });
-            }
+            async (
+                CreatePaymentCommand command,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                CreatePaymentHandler handler,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await handler.HandleAsync(command, idempotencyKey, ct), http)
         );
+    }
+
+    /// <summary>Maps the idempotent outcomes to HTTP (docs/api-contracts/idempotency.md).</summary>
+    private static IResult ToResult(CreatePaymentOutcome outcome, HttpContext http)
+    {
+        switch (outcome)
+        {
+            case CreatePaymentOutcome.Created created:
+                return TypedResults.Created(CreatePaymentHandler.LocationOf(created.Payment.Id), created.Payment);
+
+            case CreatePaymentOutcome.Replayed replayed:
+                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
+                if (replayed.Location is not null)
+                {
+                    http.Response.Headers.Location = replayed.Location;
+                }
+
+                return TypedResults.Content(replayed.Body, "application/json", Encoding.UTF8, replayed.StatusCode);
+
+            case CreatePaymentOutcome.InProgress inProgress:
+                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
+                http.Response.Headers.RetryAfter = "1";
+                return TypedResults.Accepted(
+                    CreatePaymentHandler.LocationOf(inProgress.Payment.Id),
+                    inProgress.Payment
+                );
+
+            default:
+                throw new InvalidOperationException($"Unexpected outcome {outcome.GetType().Name}.");
+        }
     }
 }

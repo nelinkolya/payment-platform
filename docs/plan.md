@@ -202,21 +202,23 @@ Content-Type: application/json
 | Timeout після списання | Перевірка статусу або безпечний повтор із тим самим ключем |
 | Падіння після відповіді провайдера | Відновлення стану платежу |
 
-- [ ] Unique composite index: `PartnerId + Operation + IdempotencyKey`.
-- [ ] Request hash для перевірки семантично однакового payload.
-- [ ] Формат, максимальна довжина, case sensitivity, scope та строк зберігання ключа.
-- [ ] HTTP status, body та headers для replay.
-- [ ] Атомарна реєстрація ключа, платежу, резерву та outbox-повідомлення.
-- [ ] Обробка duplicate-key errors 2601/2627, після rollback — читання існуючого запису.
-- [ ] Відновлення незавершених операцій, стабільний ключ для провайдера.
-- [ ] Поведінка при відсутньому ключі та після закінчення строку зберігання.
-- [ ] Дослідити, чому `AnyAsync()` перед `Insert` недостатньо.
-- [ ] Тести: паралельні однакові запити, інший payload → 409, replay — у PR pipeline.
+- [x] Unique composite index: `PartnerId + Operation + IdempotencyKey`.
+- [x] Request hash для перевірки семантично однакового payload.
+- [x] Формат, максимальна довжина, case sensitivity, scope та строк зберігання ключа.
+- [x] HTTP status, body та headers для replay.
+- [x] Атомарна реєстрація ключа, платежу, резерву та outbox-повідомлення (outbox додається в ту саму транзакцію у фазі 4).
+- [x] Обробка duplicate-key errors 2601/2627, після rollback — читання існуючого запису.
+- [ ] Відновлення незавершених операцій, стабільний ключ для провайдера. Стабільний `merchantReference = payment.id` уже є; доведення незавершених платежів — reconciliation у фазі 4.
+- [x] Поведінка при відсутньому ключі та після закінчення строку зберігання.
+- [x] Дослідити, чому `AnyAsync()` перед `Insert` недостатньо.
+- [x] Тести: паралельні однакові запити, інший payload → 409, replay — у PR pipeline.
+
+Результат: [docs/scenarios/idempotency.md](scenarios/idempotency.md).
 
 Паралельно frontend:
 
-- [ ] Ключ генерується один раз на відкриття форми, а не на кожну mutation.
-- [ ] Повторне надсилання після мережевої помилки з тим самим ключем.
+- [x] Ключ генерується один раз на відкриття форми, а не на кожну mutation.
+- [x] Повторне надсилання після мережевої помилки з тим самим ключем.
 
 ### Фаза 4. Payment processing та distributed systems
 
@@ -383,4 +385,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 3: спершу контракт `docs/api-contracts/idempotency.md`, потім `Idempotency-Key` для `POST /api/payments` — унікальний індекс `PartnerId + Operation + Key`, hash запиту, replay збереженої відповіді, 409 для іншого payload, 202 під час обробки. На фронтенді ключ генерується один раз на відкриття форми.
+Фаза 4: payment processing і distributed systems — симуляції збоїв у mock provider (затримки, 429/5xx, timeouts, дублікати й out-of-order webhooks), idempotency на боці провайдера, retry з backoff і circuit breaker, Transactional Outbox / Inbox, reconciliation job (Hangfire) для `Unknown` і завислих `Reserved`, immutable ledger.

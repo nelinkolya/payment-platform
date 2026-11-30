@@ -30,6 +30,23 @@ public sealed class RequestValidationException : Exception
     public IReadOnlyDictionary<string, string[]> Errors { get; }
 }
 
+/// <summary>The request is malformed in a way that has its own stable code (400 with that code).</summary>
+public sealed class RequestRejectedException : Exception
+{
+    public RequestRejectedException(string code, string message)
+        : base(message) => Code = code;
+
+    public RequestRejectedException() { }
+
+    public RequestRejectedException(string message)
+        : base(message) { }
+
+    public RequestRejectedException(string message, Exception innerException)
+        : base(message, innerException) { }
+
+    public string Code { get; } = "bad_request";
+}
+
 /// <summary>An operator identity is required for this request but was not supplied (spec §5).</summary>
 public sealed class OperatorRequiredException : Exception
 {

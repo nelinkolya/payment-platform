@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { apiRequest, type Paged } from '../../api/client'
+import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
 
@@ -75,6 +75,21 @@ export interface CreatePaymentInput {
   obligationId: number
   /** Validated decimal string, e.g. "300.50". Sent as a JSON number without passing through a float. */
   amount: string
+  /**
+   * One per payment intent (one per opening of the form), reused for every retry of it.
+   * docs/api-contracts/idempotency.md
+   */
+  idempotencyKey: string
+}
+
+/**
+ * Did this failure leave the outcome unknown? No answer at all (network), a server error or gateway
+ * error (5xx: the server may have committed before failing), a timeout (408) or throttling (429).
+ * Only other 4xx answers are definite refusals.
+ */
+export function isUnknownOutcome(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true
+  return error.status >= 500 || error.status === 408 || error.status === 429
 }
 
 export function useCreatePayment() {
@@ -88,7 +103,12 @@ export function useCreatePayment() {
         // Built by hand so "300.50" reaches the server exactly as typed; JSON.stringify(Number(...)) would
         // round-trip through a binary float.
         json: `{"obligationId":${input.obligationId},"amount":${input.amount},"currency":"USD"}`,
+        headers: { 'Idempotency-Key': input.idempotencyKey },
       }),
+    // Safe only because the request is idempotent: the retry carries the same key, so the server
+    // replays instead of creating a second payment. Definite refusals (other 4xx) are not retried.
+    retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
+    retryDelay: 300,
     onSuccess: async (payment) => {
       if (partner) queryClient.setQueryData(paymentKeys.detail(partner, payment.id), payment)
       if (!partner) return

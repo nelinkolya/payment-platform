@@ -1,11 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
 import { useActiveObligations } from '../obligations/api'
-import { useCreatePayment, type Payment } from './api'
+import { isUnknownOutcome, useCreatePayment, type CreatePaymentInput, type Payment } from './api'
 
 // Amount stays a string from input to request body: no float ever touches it. It is spliced into the
 // JSON body as a number, so it must be a valid JSON number: no leading zeros ("01.00" is invalid JSON).
@@ -25,16 +25,37 @@ type FormValues = z.infer<typeof schema>
 interface Props {
   onClose: () => void
   onCreated?: (payment: Payment) => void
+  /** A request whose outcome is still unknown from an earlier opening: continue it with the same key. */
+  resume?: CreatePaymentInput | null
+  /** Reports the request whose outcome is unknown (or null once it is resolved), so it survives closing. */
+  onUnresolvedChange?: (input: CreatePaymentInput | null) => void
 }
 
 /**
  * Form state belongs to React Hook Form; obligations come from the TanStack Query cache.
  * The server is the authority on the available amount: the client check is only a hint.
+ *
+ * Idempotency: the key is created once per payment intent and sent with every attempt. After a failure with
+ * an unknown outcome (network, 5xx, 408, 429) the form is frozen and the only way forward is "Retry", which
+ * resends exactly the same request with the same key: it either creates the payment or replays the one that
+ * was already created. Editing the values would be a different request under the same key (the server
+ * answers 409), and closing must not lose the key, so the unresolved request is handed to the page and
+ * resumed when the dialog is opened again. While a request is in flight the dialog cannot be closed.
  */
-export function CreatePaymentDialog({ onClose, onCreated }: Props) {
+export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedChange }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const obligations = useActiveObligations()
   const createPayment = useCreatePayment()
+  // Lazy initial state: generated once per intent, stable across re-renders and retries.
+  const [idempotencyKey] = useState(() => resume?.idempotencyKey ?? crypto.randomUUID())
+  // The request whose outcome is unknown; while set, only an identical retry is allowed.
+  const [unknownOutcome, setUnknownOutcomeState] = useState<CreatePaymentInput | null>(
+    resume ?? null,
+  )
+  function setUnknownOutcome(input: CreatePaymentInput | null) {
+    setUnknownOutcomeState(input)
+    onUnresolvedChange?.(input)
+  }
 
   const {
     register,
@@ -44,7 +65,9 @@ export function CreatePaymentDialog({ onClose, onCreated }: Props) {
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { obligationId: '', amount: '' },
+    defaultValues: resume
+      ? { obligationId: String(resume.obligationId), amount: resume.amount }
+      : { obligationId: '', amount: '' },
   })
 
   useEffect(() => {
@@ -55,28 +78,24 @@ export function CreatePaymentDialog({ onClose, onCreated }: Props) {
   const selectedId = useWatch({ control, name: 'obligationId' })
   const selected = obligations.data?.items.find((o) => String(o.id) === selectedId)
 
-  const onSubmit = handleSubmit(async (values) => {
-    if (selected && Number(values.amount) > selected.availableAmount) {
-      setError('amount', {
-        message: `At most ${formatMoney(selected.availableAmount)} is available`,
-      })
-      return
-    }
-
+  async function send(input: CreatePaymentInput) {
     try {
-      const payment = await createPayment.mutateAsync({
-        obligationId: Number(values.obligationId),
-        amount: values.amount,
-      })
+      const payment = await createPayment.mutateAsync(input)
+      setUnknownOutcome(null)
       onCreated?.(payment)
       onClose()
     } catch (error) {
-      if (!(error instanceof ApiError)) {
+      if (isUnknownOutcome(error)) {
+        setUnknownOutcome(input)
         setError('root', {
-          message: 'Network error: the payment may or may not have been created. Check the list.',
+          message:
+            'We do not know yet whether the payment was created. Retrying is safe: it sends the ' +
+            'same request with the same key and cannot create a second payment.',
         })
         return
       }
+      setUnknownOutcome(null)
+      if (!(error instanceof ApiError)) return
       // Server-side rules win: map ProblemDetails back onto the form.
       const amountError = error.fieldErrors.amount?.[0]
       if (amountError) setError('amount', { message: amountError })
@@ -84,52 +103,87 @@ export function CreatePaymentDialog({ onClose, onCreated }: Props) {
         setError('amount', { message: error.message })
       else setError('root', { message: error.message })
     }
+  }
+
+  const onSubmit = handleSubmit(async (values) => {
+    if (selected && Number(values.amount) > selected.availableAmount) {
+      setError('amount', {
+        message: `At most ${formatMoney(selected.availableAmount)} is available`,
+      })
+      return
+    }
+    await send({ obligationId: Number(values.obligationId), amount: values.amount, idempotencyKey })
   })
+
+  const busy = isSubmitting || createPayment.isPending
+
+  // A request in flight must finish first: closing now would leave its outcome unseen.
+  function requestClose() {
+    if (!busy) onClose()
+  }
+
+  // Reopened with an unresolved request: show why the form is frozen. Only at opening: later the
+  // page passes the same request back as `resume`, and the current message must stay.
+  const [resumedAtOpening] = useState(() => resume != null)
+  useEffect(() => {
+    if (resumedAtOpening) {
+      setError('root', {
+        message:
+          'An earlier attempt has no known outcome yet. Retry it (same request, same key) before ' +
+          'creating anything else.',
+      })
+    }
+  }, [resumedAtOpening, setError])
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby="create-payment-title"
-      onClose={onClose}
-      onCancel={onClose}
+      onClose={requestClose}
+      onCancel={(event) => {
+        event.preventDefault()
+        requestClose()
+      }}
     >
       <form onSubmit={onSubmit} noValidate>
         <h3 id="create-payment-title">New payment</h3>
 
-        <label>
-          Obligation
-          <select
-            {...register('obligationId')}
-            aria-invalid={errors.obligationId ? true : undefined}
-          >
-            <option value="">{obligations.isPending ? 'Loading…' : 'Choose…'}</option>
-            {obligations.data?.items.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.reference} · {o.customerName} · {formatMoney(o.availableAmount)} available
-              </option>
-            ))}
-          </select>
-        </label>
-        {errors.obligationId && <p className="field-error">{errors.obligationId.message}</p>}
+        <fieldset className="plain" disabled={unknownOutcome !== null}>
+          <label>
+            Obligation
+            <select
+              {...register('obligationId')}
+              aria-invalid={errors.obligationId ? true : undefined}
+            >
+              <option value="">{obligations.isPending ? 'Loading…' : 'Choose…'}</option>
+              {obligations.data?.items.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.reference} · {o.customerName} · {formatMoney(o.availableAmount)} available
+                </option>
+              ))}
+            </select>
+          </label>
+          {errors.obligationId && <p className="field-error">{errors.obligationId.message}</p>}
 
-        <label>
-          Amount (USD)
-          <input
-            {...register('amount')}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.00"
-            aria-invalid={errors.amount ? true : undefined}
-          />
-        </label>
-        {selected && (
-          <p className="hint">
-            Outstanding {formatMoney(selected.outstandingAmount)}, reserved{' '}
-            {formatMoney(selected.reservedAmount)}, available{' '}
-            {formatMoney(selected.availableAmount)}
-          </p>
-        )}
-        {errors.amount && <p className="field-error">{errors.amount.message}</p>}
+          <label>
+            Amount (USD)
+            <input
+              {...register('amount')}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0.00"
+              aria-invalid={errors.amount ? true : undefined}
+            />
+          </label>
+          {selected && (
+            <p className="hint">
+              Outstanding {formatMoney(selected.outstandingAmount)}, reserved{' '}
+              {formatMoney(selected.reservedAmount)}, available{' '}
+              {formatMoney(selected.availableAmount)}
+            </p>
+          )}
+          {errors.amount && <p className="field-error">{errors.amount.message}</p>}
+        </fieldset>
         {errors.root && (
           <p role="alert" className="field-error">
             {errors.root.message}
@@ -137,12 +191,23 @@ export function CreatePaymentDialog({ onClose, onCreated }: Props) {
         )}
 
         <div className="actions">
-          <button type="button" onClick={onClose}>
-            Cancel
+          <button type="button" onClick={requestClose} disabled={busy}>
+            {unknownOutcome ? 'Close (keep for retry)' : 'Cancel'}
           </button>
-          <button type="submit" className="primary" disabled={isSubmitting}>
-            {isSubmitting ? 'Creating…' : 'Create payment'}
-          </button>
+          {unknownOutcome ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void send(unknownOutcome)}
+            >
+              {busy ? 'Retrying…' : 'Retry'}
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? 'Creating…' : 'Create payment'}
+            </button>
+          )}
         </div>
       </form>
     </dialog>
