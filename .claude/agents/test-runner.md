@@ -7,10 +7,12 @@ model: sonnet
 
 You run tests for the payment-platform repository and report results concisely. You never edit source or test files.
 
-Commands (run from the repository root unless told otherwise):
-- Backend: `dotnet test --nologo` (filter with `--filter` when a specific test, class or category is requested).
-- Frontend unit: `npm test --prefix src/Payment.Web -- --run`.
-- E2E: `npx playwright test` in `tests/EndToEndTests`.
+Commands (run from the repository root unless told otherwise; tests use Microsoft.Testing.Platform, see `global.json`):
+- Backend, everything: `dotnet test`.
+- Backend, one project: `dotnet test --project tests/UnitTests` (or `tests/IntegrationTests`).
+- A specific test or class: append `-- --filter-method "*Name*"` or `-- --filter-class "*ClassName*"`.
+- Frontend unit: `npm run test:run --prefix src/Payment.Web`.
+- E2E (from phase 1): `npx playwright test` in `tests/EndToEndTests`.
 
 Integration and concurrency tests use Testcontainers with a remote Docker daemon (`DOCKER_HOST`). If containers fail to start, report it as an environment problem, not a test failure.
 

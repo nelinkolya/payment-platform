@@ -1,0 +1,73 @@
+# Local infrastructure only. The .NET services and the React app run on the host (dotnet run / npm run dev).
+#
+#   docker compose up -d        # SQL Server (+ databases) and the Aspire Dashboard
+#   docker compose down         # stop; add -v to also drop the SQL Server volume
+#
+# Works with a remote daemon (DOCKER_HOST): nothing here bind-mounts files from this machine.
+
+name: payment-platform
+
+x-sql-password: &sql-password ${MSSQL_SA_PASSWORD:-Payment_Dev_Passw0rd}
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    # SQL Server has no arm64 image; on Apple Silicon it runs under emulation.
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: *sql-password
+    ports:
+      # 14330, not 1433, so it does not clash with another SQL Server on the same host.
+      - "${SQL_PORT:-14330}:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # One-shot job: creates the three databases. Each service owns its database and never
+  # touches another's tables (see docs/adr/0001-modular-monolith.md).
+  sqlserver-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: *sql-password
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        /opt/mssql-tools18/bin/sqlcmd -C -S sqlserver -U sa -P "$$MSSQL_SA_PASSWORD" -b -Q "
+          IF DB_ID('PaymentDb')  IS NULL CREATE DATABASE PaymentDb;
+          IF DB_ID('ProviderDb') IS NULL CREATE DATABASE ProviderDb;
+          IF DB_ID('HangfireDb') IS NULL CREATE DATABASE HangfireDb;
+          -- Same as EF Core 11 does for databases it creates itself (tests use EnsureCreated).
+          -- Revisited explicitly in phase 2, see docs/spec.md §7.
+          -- Guarded: compose re-runs this job on every `up`, and ROLLBACK IMMEDIATE would kill live sessions.
+          IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = 'PaymentDb') = 0
+            ALTER DATABASE PaymentDb  SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+          IF (SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = 'ProviderDb') = 0
+            ALTER DATABASE ProviderDb SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+        " && echo "Databases ready."
+    restart: "no"
+
+  # Traces, metrics and structured logs from all services (OTLP gRPC on 4317).
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
+    environment:
+      ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports:
+      - "18888:18888" # UI
+      - "4317:18889" # OTLP gRPC
+      - "4318:18890" # OTLP HTTP
+
+volumes:
+  sqlserver-data:

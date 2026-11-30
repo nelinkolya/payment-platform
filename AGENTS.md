@@ -1,0 +1,53 @@
+# AGENTS.md
+
+Instructions for AI coding agents (Claude Code, OpenAI Codex) working in this repository.
+
+## What this is
+
+A learning project: payment and debt-repayment management with a mock payment provider. The goal is to reproduce real failure modes (races, lost updates, duplicate requests, lost provider responses), compare fixes, and protect each fix with a regression test. Runs locally only; no deployment.
+
+- Plan and phases: `docs/plan.md` — check which phase is current before adding scope.
+- Business rules: `docs/spec.md` — the source of truth. If code and spec disagree, raise it; do not silently pick one.
+- Decisions: `docs/adr/`. Scenario write-ups: `docs/scenarios/`. API contracts: `docs/api-contracts/`.
+
+## Layout
+
+```text
+src/Payment.Domain          entities, value objects (Money), invariants — no dependencies
+src/Payment.Application     use cases; depends on Domain only
+src/Payment.Infrastructure  EF Core (PaymentsDbContext), external clients
+src/Payment.Api             ASP.NET Core host, composition root (port 5080)
+src/Payment.ServiceDefaults OpenTelemetry, health checks, ProblemDetails shared by all services
+src/MockPaymentProvider     separate service with its own database (port 5090)
+src/Payment.Web             React + TypeScript + Vite + TanStack Query (port 5173, proxies /api and /health)
+tests/UnitTests             xUnit v3, no I/O
+tests/IntegrationTests      xUnit v3 + Testcontainers.MsSql (real SQL Server, never EF InMemory)
+```
+
+## Commands
+
+```bash
+docker compose up -d                                  # SQL Server :14330 (PaymentDb, ProviderDb, HangfireDb) + Aspire Dashboard :18888
+dotnet build                                          # warnings are errors
+dotnet test --project tests/UnitTests
+dotnet test --project tests/IntegrationTests          # needs Docker (DOCKER_HOST is honoured)
+dotnet run --project src/Payment.Api
+dotnet csharpier format .                             # C# formatting; CI runs `csharpier check`
+cd src/Payment.Web && npm run dev | npm run test:run | npm run lint | npm run typecheck | npm run format
+```
+
+Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project with `--project`, filters as `-- --filter-method "*Name*"`.
+
+## Rules
+
+- **.NET:** `net11.0`, nullable enabled, warnings are errors, central package management (`Directory.Packages.props` — add versions there, never in a `.csproj`). Only nuget.org (`nuget.config`).
+- **Money:** always `Payment.Domain.Money` / `decimal(19,2)`. Never round an incoming amount; reject more than two decimal places (ADR 0003).
+- **Balance:** `Outstanding`, `Reserved`, `Available = Outstanding − Reserved` with the transitions in spec §3. A timeout is `Unknown`, never `Failed`.
+- **Transactions:** reserve + create payment (+ outbox) in one local transaction; never hold a transaction open across an HTTP call to the provider.
+- **No hidden retries:** no `EnableRetryOnFailure`. Retries are explicit and visible.
+- **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in Europe/Kyiv.
+- **Errors:** RFC 9457 ProblemDetails with a stable `code`.
+- **Tests:** every fixed bug gets a regression test in the same PR. Concurrency tests start requests together deterministically (`Barrier` / `TaskCompletionSource`, separate DbContexts or HTTP clients) — never rely on `Task.Delay` to provoke a race. Assert HTTP responses and the final database state.
+- **Frontend:** server state lives in TanStack Query only (never copied into a client store); applied filters and pagination in URL search params; forms with React Hook Form. Query keys come from per-feature key factories (see `features/system/useApiHealth.ts`).
+- **Scope:** one task, one branch, one PR. Do not implement later phases early; a deliberately naive implementation in an early phase is intentional (it is what we reproduce and fix later).
+- **Git:** never push or publish; the maintainer pushes by hand.

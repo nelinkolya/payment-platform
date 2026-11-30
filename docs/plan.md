@@ -55,6 +55,7 @@ payment-platform/
 │   ├── Payment.Application/
 │   ├── Payment.Domain/
 │   ├── Payment.Infrastructure/
+│   ├── Payment.ServiceDefaults/
 │   ├── MockPaymentProvider/
 │   └── Payment.Web/
 ├── tests/
@@ -96,11 +97,7 @@ payment-platform/
 
 Користувач може створювати зобов'язання, здійснювати часткові та повні платежі, достроково погашати заборгованість, налаштовувати автоматичні списання та спостерігати за статусами в реальному часі.
 
-Питання, які треба закрити в специфікації до кодування:
-
-- Модель грошей: `decimal(19,4)` чи мінорні одиниці (`long`), правила округлення, одна валюта (UAH) чи кілька.
-- Формули балансу `Obligation`: `Outstanding`, `Reserved`, `Available = Outstanding − Reserved`; що відбувається з резервом при success / fail / unknown.
-- Partner та Operator: як симулюється ідентифікація (наприклад, header `X-Partner-Id`, `X-Operator-Id`).
+Модель грошей, формули балансу `Obligation` та ідентифікацію Partner/Operator визначено в [spec.md](spec.md) і ADR [0002](adr/0002-balance-reservation-model.md), [0003](adr/0003-money-representation.md).
 
 ## 5. Принципи роботи
 
@@ -124,14 +121,14 @@ payment-platform/
 
 ### Фаза 0. Специфікація та скелет
 
-- [ ] GitHub repository, `.gitignore`, `README.md`, `CLAUDE.md`, `AGENTS.md`.
-- [ ] `docs/spec.md`: бізнес-правила, модель грошей, формули балансу, Partner/Operator, критерії приймання.
-- [ ] Перші ADR: modular monolith, модель резервування, формат грошей.
-- [ ] .NET solution зі структурою проєктів, `Directory.Build.props`, central package management.
-- [ ] `docker-compose.yml`: SQL Server (3 бази), OpenTelemetry dashboard.
-- [ ] Vite + React + TypeScript застосунок у `src/Payment.Web`.
-- [ ] GitHub Actions: build backend і frontend, unit tests, один integration test на Testcontainers.MsSql.
-- [ ] Claude Code hooks: format / build / тести після змін.
+- [x] GitHub repository, `.gitignore`, `README.md`, `CLAUDE.md`, `AGENTS.md`.
+- [x] `docs/spec.md`: бізнес-правила, модель грошей, формули балансу, Partner/Operator, критерії приймання.
+- [x] Перші ADR: modular monolith, модель резервування, формат грошей.
+- [x] .NET solution зі структурою проєктів, `Directory.Build.props`, central package management.
+- [x] `docker-compose.yml`: SQL Server (3 бази), OpenTelemetry dashboard.
+- [x] Vite + React + TypeScript застосунок у `src/Payment.Web`.
+- [x] GitHub Actions: build backend і frontend, unit tests, один integration test на Testcontainers.MsSql.
+- [x] Claude Code hooks: format / build / тести після змін.
 
 ### Фаза 1. Тонкий вертикальний зріз
 
@@ -143,7 +140,7 @@ payment-platform/
 
 ### Фаза 2. Concurrency та цілісність даних
 
-Аналог задачі з доступними місцями: доступний для погашення залишок не може бути від'ємним. При залишку 1000 грн та п'яти одночасних запитах по 300 грн мають бути прийняті лише три, залишок — 100 грн.
+Аналог задачі з доступними місцями: доступний для погашення залишок не може бути від'ємним. При залишку $1000 та п'яти одночасних запитах по $300 мають бути прийняті лише три, залишок — $100.
 
 Відтворити lost update тестом із контрольованим одночасним стартом (`Barrier` / `TaskCompletionSource`, окремі DbContext та HTTP requests), потім послідовно порівняти:
 
@@ -188,7 +185,7 @@ Content-Type: application/json
 {
   "obligationId": 123,
   "amount": 300,
-  "currency": "UAH"
+  "currency": "USD"
 }
 ```
 
@@ -383,4 +380,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 0: створити репозиторій і скелет, написати `docs/spec.md` із закритими питаннями з розділу 4.
+Фаза 1: тонкий вертикальний зріз — Customer, Obligation, Payment, перший EF Core migration, наївний `POST /api/payments`, mock provider із success / decline та webhook, список платежів і діалог створення в React, Playwright smoke test у CI. Критерії приймання — [spec §10](spec.md#10-критерії-приймання-фази-1-вертикальний-зріз).
