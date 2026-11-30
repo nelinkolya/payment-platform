@@ -10,6 +10,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/ConcurrencyTests/Payment.ConcurrencyTests.csproj" />
     <Project Path="tests/IntegrationTests/Payment.IntegrationTests.csproj" />
+    <Project Path="tests/ProviderTests/Payment.ProviderTests.csproj" />
     <Project Path="tests/TestInfrastructure/Payment.TestInfrastructure.csproj" />
     <Project Path="tests/UnitTests/Payment.UnitTests.csproj" />
   </Folder>

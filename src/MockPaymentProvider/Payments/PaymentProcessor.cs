@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using MockPaymentProvider.Simulation;
 
 namespace MockPaymentProvider.Payments;
 
@@ -32,6 +33,7 @@ public sealed partial class PaymentProcessor(
     IServiceScopeFactory scopes,
     IHttpClientFactory httpClients,
     IOptions<SimulationOptions> options,
+    SimulationState simulation,
     TimeProvider time,
     ILogger<PaymentProcessor> logger
 ) : BackgroundService
@@ -81,7 +83,8 @@ public sealed partial class PaymentProcessor(
         try
         {
             await Task.Yield(); // run off the reader loop
-            var simulation = options.Value;
+            var settings = simulation.Settings;
+            var webhookUrl = options.Value.WebhookUrl;
 
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ProviderDbContext>();
@@ -89,8 +92,8 @@ public sealed partial class PaymentProcessor(
 
             if (payment.Status == ProviderPaymentStatus.Pending)
             {
-                await Task.Delay(simulation.ProcessingDelay, time, cancellationToken);
-                var decline = simulation.ShouldDecline(payment.Amount);
+                await Task.Delay(TimeSpan.FromMilliseconds(settings.ProcessingDelayMs), time, cancellationToken);
+                var decline = settings.ShouldDecline(payment.Amount);
                 payment.Complete(!decline, decline ? "insufficient_funds" : null, time.GetUtcNow());
                 await db.SaveChangesAsync(cancellationToken);
             }
@@ -102,7 +105,7 @@ public sealed partial class PaymentProcessor(
 
             var http = httpClients.CreateClient(WebhookClientName);
             using var response = await http.PostAsJsonAsync(
-                simulation.WebhookUrl,
+                webhookUrl,
                 new Webhook(
                     payment.Id.ToString(),
                     payment.MerchantReference,

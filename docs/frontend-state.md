@@ -10,6 +10,8 @@
 | Активні зобов'язання (для діалогу) | TanStack Query cache | `features/obligations/api.ts` | Те саме; інвалідуються після створення платежу, бо платіж змінює `Available` |
 | Список партнерів і операторів | TanStack Query cache, `staleTime: Infinity` | `identity/useIdentities.ts` | Майже не змінюється, тому повторно не завантажується |
 | Стан API (`/health/ready`) | TanStack Query, `refetchInterval` 15 с | `features/system/useApiHealth.ts` | Періодичне опитування — це server state |
+| Налаштування й лічильники симуляції провайдера | TanStack Query (`['simulation']`, не партнерський), `refetchInterval` 2 с | `features/simulation/api.ts` | Глобальний server state провайдера; відповідь PUT/reset кладеться в кеш через `setQueryData` |
+| Чернетка налаштувань симуляції | React Hook Form | `SimulationPage.tsx` | Дані з сервера замінюють чернетку лише поки форма не змінена (`isDirty`), щоб опитування не затирало введене |
 | Обраний партнер і оператор | Zustand + `localStorage` | `identity/identityStore.ts` | Глобальний client state; потрібен поза React (fetch-обгортка додає заголовки) і має пережити перезавантаження |
 | Фільтр статусу, номер сторінки | URL search params | `features/payments/usePaymentFilters.ts` | Посилання можна передати, переживає reload, працюють back/forward. URL — єдине джерело правди, у `useState` не копіюється |
 | Діалог відкрито / закрито | `useState` у `PaymentsPage` | `PaymentsPage.tsx` | Локальний UI-стан, нікому більше не потрібен |

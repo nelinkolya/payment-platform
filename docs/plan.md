@@ -240,26 +240,28 @@ Timeout не означає Failed: провайдер міг провести �
 
 Розширення mock provider:
 
-- [ ] Затримка відповіді, HTTP 429, 500, 502, 503.
-- [ ] Timeout до проведення платежу та після успішного списання.
+- [x] Затримка відповіді, HTTP 429, 500, 502, 503.
+- [x] Timeout до проведення платежу та після успішного списання.
 - [ ] Повторні та out-of-order webhooks.
 - [ ] Асинхронне підтвердження платежу.
-- [ ] Idempotency key та пошук платежу за стабільним ідентифікатором.
+- [x] Idempotency key та пошук платежу за стабільним ідентифікатором.
 - [ ] `POST /payments/{id}/refund`.
-- [ ] `PUT /simulation/settings` + UI для керування симуляціями.
+- [x] `PUT /simulation/settings` + UI для керування симуляціями.
 
 Застосунок:
 
-- [ ] HttpClientFactory.
-- [ ] Retry з exponential backoff, jitter, Retry-After та стабільним ключем; бізнес-відмови не повторювати.
-- [ ] Circuit breaker.
+- [x] HttpClientFactory.
+- [x] Retry з exponential backoff, jitter, Retry-After та стабільним ключем; бізнес-відмови не повторювати.
+- [x] Circuit breaker.
 - [ ] Transactional Outbox та Inbox для webhooks.
 - [ ] Reconciliation job (Hangfire).
 - [ ] Duplicate та out-of-order events; допустимі переходи статусів.
 - [ ] Correlation ID між API, Hangfire та provider (OpenTelemetry).
 - [ ] Immutable ledger та компенсаційні операції.
 - [ ] Ідемпотентна фіналізація платежу і ledger entries.
-- [ ] Тести duplicate webhook та provider timeout — у PR pipeline.
+- [ ] Тести duplicate webhook та provider timeout — у PR pipeline. (Provider timeout — `tests/ProviderTests`, фаза 4a.)
+
+Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks; **4c** — reconciliation (Hangfire); **4d** — ledger, refund, correlation ID, crash-сценарій.
 
 Ключовий сценарій: провайдер списав гроші, але сервіс упав до збереження результату. Після відновлення — одне фактичне списання і один фінансовий запис.
 
@@ -385,4 +387,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 4: payment processing і distributed systems — симуляції збоїв у mock provider (затримки, 429/5xx, timeouts, дублікати й out-of-order webhooks), idempotency на боці провайдера, retry з backoff і circuit breaker, Transactional Outbox / Inbox, reconciliation job (Hangfire) для `Unknown` і завислих `Reserved`, immutable ledger.
+Фаза 4b: Transactional Outbox (події про зміну платежу пишуться в ту саму транзакцію) та Inbox для webhooks провайдера; провайдер навчиться надсилати дублікати й події не в тому порядку, а API — приймати кожну подію рівно один раз і відкидати недопустимі переходи статусів.

@@ -1,8 +1,8 @@
 namespace MockPaymentProvider.Payments;
 
 /// <summary>
-/// How the mock provider behaves. Phase 1 has fixed rules; runtime-adjustable simulations
-/// (latency, 429/5xx, timeouts, duplicate webhooks) arrive in phase 4.
+/// Startup configuration of the mock provider. Processing delay and decline cents are the defaults of the
+/// runtime-adjustable <see cref="Simulation.SimulationSettings"/> (PUT /simulation/settings).
 /// </summary>
 public sealed class SimulationOptions
 {
@@ -16,6 +16,4 @@ public sealed class SimulationOptions
 
     /// <summary>Amounts whose cents equal this value are declined with <c>insufficient_funds</c>.</summary>
     public int DeclineCents { get; set; } = 13;
-
-    public bool ShouldDecline(decimal amount) => (int)(decimal.Truncate(amount * 100m) % 100m) == DeclineCents;
 }

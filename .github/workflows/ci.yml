@@ -57,6 +57,10 @@ jobs:
       - name: Concurrency tests
         run: dotnet test --project tests/ConcurrencyTests --no-build -c Release
 
+      # The API's provider client (retry, circuit breaker) against the real mock provider with simulated failures.
+      - name: Provider tests
+        run: dotnet test --project tests/ProviderTests --no-build -c Release
+
   frontend:
     name: Frontend
     runs-on: ubuntu-latest

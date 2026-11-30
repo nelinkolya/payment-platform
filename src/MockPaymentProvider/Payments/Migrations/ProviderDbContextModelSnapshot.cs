@@ -16,7 +16,7 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130175842_InitialSchema";
+    public override string LastMigrationId => "20261130203043_ProviderIdempotency";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -53,6 +53,11 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(100)
                     .HasColumnType("nvarchar(100)");
 
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
                 b.Property<string>("MerchantReference")
                     .IsRequired()
                     .HasMaxLength(100)
@@ -67,6 +72,10 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("datetimeoffset");
 
                 b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasFilter("[IdempotencyKey] IS NOT NULL");
 
                 b.HasIndex("MerchantReference");
 

@@ -10,14 +10,24 @@ public enum ProviderPaymentStatus
 /// <summary>A payment as the provider sees it, stored in ProviderDb.</summary>
 public sealed class ProviderPayment
 {
+    public const int MaxIdempotencyKeyLength = 100;
+
     private ProviderPayment() { }
 
-    public ProviderPayment(Guid id, string merchantReference, decimal amount, string currency, DateTimeOffset createdAt)
+    public ProviderPayment(
+        Guid id,
+        string merchantReference,
+        decimal amount,
+        string currency,
+        string? idempotencyKey,
+        DateTimeOffset createdAt
+    )
     {
         Id = id;
         MerchantReference = merchantReference;
         Amount = amount;
         Currency = currency;
+        IdempotencyKey = idempotencyKey;
         Status = ProviderPaymentStatus.Pending;
         CreatedAt = createdAt;
     }
@@ -28,6 +38,9 @@ public sealed class ProviderPayment
     public string MerchantReference { get; private set; } = null!;
 
     public decimal Amount { get; private set; }
+
+    /// <summary>The merchant's Idempotency-Key: a repeat with it returns this payment instead of a new one.</summary>
+    public string? IdempotencyKey { get; private set; }
 
     public string Currency { get; private set; } = null!;
 

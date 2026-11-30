@@ -1,5 +1,6 @@
-import { Navigate, Route, Routes } from 'react-router'
+import { NavLink, Navigate, Route, Routes } from 'react-router'
 import { PaymentsPage } from './features/payments/PaymentsPage'
+import { SimulationPage } from './features/simulation/SimulationPage'
 import { ApiStatus } from './features/system/ApiStatus'
 import { useIdentityStore } from './identity/identityStore'
 import { IdentitySwitcher } from './identity/IdentitySwitcher'
@@ -11,6 +12,10 @@ export default function App() {
     <>
       <header className="app-header">
         <h1>Payment Platform</h1>
+        <nav className="app-nav">
+          <NavLink to="/payments">Payments</NavLink>
+          <NavLink to="/simulation">Provider simulation</NavLink>
+        </nav>
         <IdentitySwitcher />
         <ApiStatus />
       </header>
@@ -18,6 +23,7 @@ export default function App() {
         {hasIdentity ? (
           <Routes>
             <Route path="/payments" element={<PaymentsPage />} />
+            <Route path="/simulation" element={<SimulationPage />} />
             <Route path="*" element={<Navigate to="/payments" replace />} />
           </Routes>
         ) : (
