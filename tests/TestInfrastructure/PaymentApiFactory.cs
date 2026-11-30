@@ -22,6 +22,8 @@ public sealed class PaymentApiFactory(
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Payments", paymentsConnectionString);
         builder.UseSetting("Database:MigrateOnStartup", migrateOnStartup ? "true" : "false");
+        // Jobs are run explicitly by the tests that need them, not on a schedule.
+        builder.UseSetting("Hangfire:Enabled", "false");
         foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
         {
             builder.UseSetting(key, value);

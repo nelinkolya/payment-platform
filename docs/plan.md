@@ -208,7 +208,7 @@ Content-Type: application/json
 - [x] HTTP status, body та headers для replay.
 - [x] Атомарна реєстрація ключа, платежу, резерву та outbox-повідомлення (outbox додається в ту саму транзакцію у фазі 4).
 - [x] Обробка duplicate-key errors 2601/2627, після rollback — читання існуючого запису.
-- [ ] Відновлення незавершених операцій, стабільний ключ для провайдера. Стабільний `merchantReference = payment.id` уже є; доведення незавершених платежів — reconciliation у фазі 4.
+- [x] Відновлення незавершених операцій, стабільний ключ для провайдера. Стабільний `merchantReference = payment.id`; незавершені платежі доводить до кінця outbox (4b) і reconciliation (4c).
 - [x] Поведінка при відсутньому ключі та після закінчення строку зберігання.
 - [x] Дослідити, чому `AnyAsync()` перед `Insert` недостатньо.
 - [x] Тести: паралельні однакові запити, інший payload → 409, replay — у PR pipeline.
@@ -253,14 +253,14 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] Retry з exponential backoff, jitter, Retry-After та стабільним ключем; бізнес-відмови не повторювати.
 - [x] Circuit breaker.
 - [x] Transactional Outbox та Inbox для webhooks.
-- [ ] Reconciliation job (Hangfire).
+- [x] Reconciliation job (Hangfire).
 - [x] Duplicate та out-of-order events; допустимі переходи статусів.
 - [ ] Correlation ID між API, Hangfire та provider (OpenTelemetry).
 - [ ] Immutable ledger та компенсаційні операції.
 - [ ] Ідемпотентна фіналізація платежу і ledger entries.
 - [x] Тести duplicate webhook та provider timeout — у PR pipeline. (Provider timeout — `tests/ProviderTests`, 4a; duplicate / out-of-order — `ProviderEventTests`, `ConcurrentPaymentTests`, Playwright, 4b.)
 
-Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks ([ADR 0006](adr/0006-outbox-inbox.md), [scenarios/outbox-inbox.md](scenarios/outbox-inbox.md)); **4c** — reconciliation (Hangfire); **4d** — ledger, refund, correlation ID, crash-сценарій.
+Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks ([ADR 0006](adr/0006-outbox-inbox.md), [scenarios/outbox-inbox.md](scenarios/outbox-inbox.md)); **4c** — reconciliation і чистка (Hangfire; [ADR 0007](adr/0007-reconciliation.md), [scenarios/reconciliation.md](scenarios/reconciliation.md)); **4d** — ledger, refund, correlation ID, crash-сценарій.
 
 Ключовий сценарій: провайдер списав гроші, але сервіс упав до збереження результату. Після відновлення — одне фактичне списання і один фінансовий запис.
 
@@ -386,4 +386,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 4c: Hangfire (окрема база `HangfireDb`) і reconciliation job — для платежів у `Unknown` і тих, чиї outbox-повідомлення «gave up», запитати провайдера `GET /payments?merchantReference=` і довести платіж до рішення; чистка прострочених idempotency-ключів, оброблених outbox / inbox записів.
+Фаза 4d: immutable ledger (кожна зміна грошей — незмінний запис, ідемпотентна фіналізація), refund у провайдері та компенсаційні записи, correlation ID наскрізь (API → Hangfire → provider, OpenTelemetry), crash-сценарій «провайдер списав, сервіс упав до збереження результату» як тест.

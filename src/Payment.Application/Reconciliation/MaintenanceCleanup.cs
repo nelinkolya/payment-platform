@@ -1,0 +1,66 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Payment.Application.Abstractions;
+using Payment.Application.Idempotency;
+
+namespace Payment.Application.Reconciliation;
+
+public sealed class CleanupOptions
+{
+    public const string SectionName = "Cleanup";
+
+    public string Schedule { get; set; } = "30 3 * * *"; // daily, 03:30 UTC
+
+    /// <summary>Processed outbox messages are kept this long for investigations.</summary>
+    public TimeSpan OutboxRetention { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// Inbox rows are the duplicate filter for provider events: keep them longer than the provider could
+    /// plausibly redeliver an event.
+    /// </summary>
+    public TimeSpan InboxRetention { get; set; } = TimeSpan.FromDays(30);
+}
+
+public sealed record CleanupResult(int IdempotencyRecords, int OutboxMessages, int InboxMessages);
+
+/// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
+public sealed class MaintenanceCleanup(IApplicationDbContext db, IOptions<CleanupOptions> options, TimeProvider time)
+{
+    /// <summary>Small batches: short transactions, no lock escalation that would block the hot tables.</summary>
+    private const int BatchSize = 1000;
+
+    private static async Task<int> DeleteInBatchesAsync<T>(IQueryable<T> rows, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        int deleted;
+        do
+        {
+            deleted = await rows.Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
+            total += deleted;
+        } while (deleted == BatchSize);
+
+        return total;
+    }
+
+    public async Task<CleanupResult> RunAsync(CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        var outboxBefore = now - options.Value.OutboxRetention;
+        var inboxBefore = now - options.Value.InboxRetention;
+
+        // Only completed keys expire; an in-progress key must keep blocking duplicates (phase 3).
+        var keys = await DeleteInBatchesAsync(
+            db.IdempotencyRecords.Where(r => r.Status == IdempotencyStatus.Completed && r.ExpiresAt <= now),
+            cancellationToken
+        );
+        var outbox = await DeleteInBatchesAsync(
+            db.OutboxMessages.Where(m => m.ProcessedAt != null && m.ProcessedAt <= outboxBefore),
+            cancellationToken
+        );
+        var inbox = await DeleteInBatchesAsync(
+            db.InboxMessages.Where(m => m.ReceivedAt <= inboxBefore),
+            cancellationToken
+        );
+        return new CleanupResult(keys, outbox, inbox);
+    }
+}

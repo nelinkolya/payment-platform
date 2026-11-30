@@ -5,6 +5,7 @@ using Payment.Application.Identities;
 using Payment.Application.Messaging;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
+using Payment.Application.Reconciliation;
 
 namespace Payment.Application;
 
@@ -15,6 +16,10 @@ public static class DependencyInjection
         services.Configure<IdempotencyOptions>(configuration.GetSection(IdempotencyOptions.SectionName));
         services.Configure<OutboxOptions>(configuration.GetSection(OutboxOptions.SectionName));
         services.AddScoped<PaymentSubmission>();
+        services.Configure<ReconciliationOptions>(configuration.GetSection(ReconciliationOptions.SectionName));
+        services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));
+        services.AddScoped<PaymentReconciliation>();
+        services.AddScoped<MaintenanceCleanup>();
         services.AddScoped<PaymentCompletion>();
         services.AddScoped<CreatePaymentHandler>();
         services.AddScoped<CompletePaymentFromWebhookHandler>();

@@ -46,8 +46,18 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        await Factory.DisposeAsync();
         GC.SuppressFinalize(this);
+        try
+        {
+            await Factory.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            // Rare NullReferenceException while stopping the host under heavy parallel load (open issue,
+            // docs/scenarios/outbox-inbox.md). Still a failure, but with the whole chain, including
+            // AggregateException inner exceptions from hosted services, so the source can be found.
+            throw new InvalidOperationException("Stopping the test host failed: " + ex, ex);
+        }
     }
 
     /// <summary>A client acting as a partner (and optionally an operator) via the spec §5 headers.</summary>
@@ -157,7 +167,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
             "/api/webhooks/provider",
             new
             {
-                eventId = eventId ?? $"{paymentId:N}:{type}",
+                eventId = eventId ?? FakePaymentProvider.EventIdFor(paymentId, type), // the provider's format
                 type,
                 occurredAt = DateTimeOffset.UtcNow,
                 providerPaymentId = FakePaymentProvider.ProviderIdFor(paymentId),

@@ -11,7 +11,28 @@ public interface IPaymentProviderClient
     /// because then the provider may or may not have taken the money.
     /// </summary>
     Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What the provider knows about our payment (by merchant reference = payment id): its charges, oldest
+    /// first; empty if it never received it. Throws <see cref="ProviderUnavailableException"/> on no answer.
+    /// </summary>
+    Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken);
 }
+
+public enum ProviderChargeState
+{
+    Pending,
+    Succeeded,
+    Declined,
+}
+
+/// <summary>A payment as the provider records it.</summary>
+public sealed record ProviderCharge(
+    string ProviderPaymentId,
+    ProviderChargeState State,
+    string? DeclineReason,
+    DateTimeOffset CreatedAt
+);
 
 /// <summary>The provider's definite answer to a submission.</summary>
 public abstract record ProviderSubmission

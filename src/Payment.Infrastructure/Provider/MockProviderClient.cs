@@ -162,6 +162,54 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         }
     }
 
+    public async Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        // A GET: safe to retry, so the same resilience pipeline applies as is.
+        try
+        {
+            using var response = await http.GetAsync(
+                new Uri($"payments?merchantReference={paymentId}", UriKind.Relative),
+                cancellationToken
+            );
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new ProviderUnavailableException(
+                    string.Create(CultureInfo.InvariantCulture, $"Provider lookup returned {(int)response.StatusCode}.")
+                );
+            }
+
+            var charges = await response.Content.ReadFromJsonAsync<List<LookupResponse>>(LookupJson, cancellationToken)
+                ?? [];
+            return charges
+                .Select(c => new ProviderCharge(c.Id, c.Status, c.DeclineReason, c.CreatedAt))
+                .OrderBy(c => c.CreatedAt)
+                .ToList();
+        }
+        catch (Exception ex)
+            when (ex
+                    is HttpRequestException
+                        or BrokenCircuitException
+                        or TimeoutRejectedException
+                        or System.Text.Json.JsonException
+                && !cancellationToken.IsCancellationRequested
+            )
+        {
+            throw new ProviderUnavailableException($"Provider lookup failed: {ex.Message}", ex);
+        }
+    }
+
+    private static readonly JsonSerializerOptions LookupJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    private sealed record LookupResponse(
+        string Id,
+        ProviderChargeState Status,
+        string? DeclineReason,
+        DateTimeOffset CreatedAt
+    );
+
     private sealed record SubmitRequest(string MerchantReference, decimal Amount, string Currency);
 
     private sealed record SubmitResponse(string Id, string Status);

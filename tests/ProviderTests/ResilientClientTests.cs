@@ -155,6 +155,20 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
     }
 
     [Fact]
+    public async Task Lookup_reports_what_the_provider_has_for_a_payment()
+    {
+        var client = _host.CreatePaymentApiClient();
+        var paymentId = Guid.NewGuid();
+        Assert.Empty(await client.LookupAsync(paymentId, Ct));
+
+        var accepted = Assert.IsType<ProviderSubmission.Accepted>(await client.SubmitAsync(paymentId, Amount, Ct));
+
+        var charge = Assert.Single(await client.LookupAsync(paymentId, Ct));
+        Assert.Equal(accepted.ProviderPaymentId, charge.ProviderPaymentId);
+        Assert.Equal(ProviderChargeState.Pending, charge.State);
+    }
+
+    [Fact]
     public async Task A_business_refusal_is_not_retried()
     {
         await _host.SimulateAsync(new SimulationSettings { FailNextRequests = 5, FailureStatusCode = 400 });
