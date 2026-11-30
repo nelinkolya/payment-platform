@@ -1,0 +1,58 @@
+# Frontend: хто володіє яким станом
+
+Правило: кожен шматок стану має **одного** власника. Server state ніколи не копіюється в client store, а стан, що має пережити перезавантаження чи посилання, живе в URL.
+
+## Ownership
+
+| Стан | Власник | Де в коді | Чому саме там |
+|---|---|---|---|
+| Список платежів, деталі платежу | TanStack Query cache | `features/payments/api.ts` | Це дані сервера: кешування, фонове оновлення, скасування запитів і повтори вже є в бібліотеці |
+| Активні зобов'язання (для діалогу) | TanStack Query cache | `features/obligations/api.ts` | Те саме; інвалідуються після створення платежу, бо платіж змінює `Available` |
+| Список партнерів і операторів | TanStack Query cache, `staleTime: Infinity` | `identity/useIdentities.ts` | Майже не змінюється, тому повторно не завантажується |
+| Стан API (`/health/ready`) | TanStack Query, `refetchInterval` 15 с | `features/system/useApiHealth.ts` | Періодичне опитування — це server state |
+| Обраний партнер і оператор | Zustand + `localStorage` | `identity/identityStore.ts` | Глобальний client state; потрібен поза React (fetch-обгортка додає заголовки) і має пережити перезавантаження |
+| Фільтр статусу, номер сторінки | URL search params | `features/payments/usePaymentFilters.ts` | Посилання можна передати, переживає reload, працюють back/forward. URL — єдине джерело правди, у `useState` не копіюється |
+| Діалог відкрито / закрито | `useState` у `PaymentsPage` | `PaymentsPage.tsx` | Локальний UI-стан, нікому більше не потрібен |
+| Поля форми, помилки валідації | React Hook Form | `CreatePaymentDialog.tsx` | Неконтрольовані інпути без перерендеру на кожен символ; серверні помилки (ProblemDetails) мапляться назад на поля |
+| Стан мутації (відправляється / помилка) | TanStack Query `useMutation` | `useCreatePayment` | Життєвий цикл запиту — це server state |
+| Платежі, які відстежуються до фіналу | `useState` у `PaymentsPage` + detail-запити | `usePaymentUntilFinal` | Локальний список id; самі статуси беруться з кешу detail-запитів |
+
+## Query keys
+
+Ключі будуються фабриками, і **партнер завжди входить у ключ**:
+
+```ts
+paymentKeys.all(partner)            // ['payments', 'acme']
+paymentKeys.lists(partner)          // ['payments', 'acme', 'list']          ← префікс для invalidation
+paymentKeys.list(partner, filters)  // ['payments', 'acme', 'list', {status, page, pageSize}]
+paymentKeys.detail(partner, id)     // ['payments', 'acme', 'detail', id]
+obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
+```
+
+- Кожен партнер має свої записи в кеші, тож перемикання партнера ніколи не показує чужі дані.
+- `placeholderData` при зміні фільтра чи сторінки показує попередню сторінку, але тільки того самого партнера (тест `never shows the previous partner's payments…`).
+
+## Stale data та оновлення
+
+| Механізм | Де | Навіщо |
+|---|---|---|
+| `staleTime: 30 s` за замовчуванням | `api/queryClient.ts` | Не перезапитувати при кожному монтуванні |
+| `refetchOnWindowFocus` | там само | Повернувся у вкладку — бачиш свіжі дані |
+| `refetchInterval` 2 с, поки на сторінці є незавершені платежі | `usePayments` | Статус змінюється після webhook-а без перезавантаження. У фазі 6 це замінить SignalR |
+| Відстеження нового платежу до фіналу | `usePaymentUntilFinal` | Список опитується лише тоді, коли в ньому є «живі» рядки. Платіж, прихований фільтром, інакше ніколи б не оновився |
+
+## Invalidation після мутації
+
+`useCreatePayment.onSuccess`:
+
+1. Кладе відповідь сервера в detail-кеш: `setQueryData(paymentKeys.detail(...))`.
+2. Інвалідує `paymentKeys.lists(partner)`, тобто всі сторінки й фільтри списку цього партнера.
+3. Інвалідує `obligationKeys.all(partner)`, бо змінився `Available`.
+
+Optimistic update не використовується: статус і баланс визначає сервер (резерв, відповідь провайдера), і вгадувати їх на клієнті означало б показувати неправду.
+
+## Помилки
+
+- `apiRequest` перетворює ProblemDetails на `ApiError` із полями `status`, `code` і `fieldErrors`.
+- Форма мапить `fieldErrors.amount` і код `insufficient_available_amount` на поле суми, а решту помилок показує як загальну помилку форми.
+- Мережева помилка під час створення платежу показує повідомлення «платіж міг бути створений або ні — перевірте список». Тайм-аут не означає відмову, і для клієнта це так само, як і для сервера. Безпечний повтор з'явиться у фазі 3 разом з `Idempotency-Key`.

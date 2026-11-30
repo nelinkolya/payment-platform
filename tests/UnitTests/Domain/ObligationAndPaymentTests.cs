@@ -113,6 +113,25 @@ public sealed class ObligationAndPaymentTests
     }
 
     [Fact]
+    public void CreateReserved_builds_a_reserved_payment_without_touching_any_obligation()
+    {
+        var payment = CustomerPayment.CreateReserved(partnerId: 1, obligationId: 42, operatorId: 7, Usd(300m), Now);
+
+        Assert.Equal(PaymentStatus.Reserved, payment.Status);
+        Assert.Equal(42, payment.ObligationId);
+        Assert.Equal(Usd(300m), payment.Amount);
+        Assert.Equal("USD", payment.Currency);
+    }
+
+    [Fact]
+    public void CreateReserved_rejects_a_non_positive_amount()
+    {
+        var ex = Assert.Throws<DomainException>(() => CustomerPayment.CreateReserved(1, 42, 7, Money.Zero, Now));
+
+        Assert.Equal("invalid_amount", ex.Code);
+    }
+
+    [Fact]
     public void Payment_ids_are_time_ordered_uuid_v7()
     {
         var obligation = NewObligation();

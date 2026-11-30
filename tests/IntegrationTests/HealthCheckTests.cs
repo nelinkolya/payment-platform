@@ -1,5 +1,5 @@
 using System.Net;
-using Payment.IntegrationTests.Infrastructure;
+using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests;
 

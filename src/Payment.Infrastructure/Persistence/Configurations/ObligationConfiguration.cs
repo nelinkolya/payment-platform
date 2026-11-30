@@ -6,17 +6,26 @@ using Payment.Domain.Partners;
 
 namespace Payment.Infrastructure.Persistence.Configurations;
 
-internal sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligation>
+public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligation>
 {
+    public const string CheckOutstandingNonNegative = "CK_Obligations_Outstanding_NonNegative";
+    public const string CheckReservedWithinOutstanding = "CK_Obligations_Reserved_WithinOutstanding";
+
     public void Configure(EntityTypeBuilder<Obligation> builder)
     {
-        builder.ToTable("Obligations");
+        // Spec §3 invariants, enforced by the database as the last line of defence. On their own they do
+        // not prevent lost updates (docs/scenarios/lost-update.md): a stale write can still be "valid".
+        builder.ToTable("Obligations", table =>
+        {
+            table.HasCheckConstraint(CheckOutstandingNonNegative, "[OutstandingAmount] >= 0");
+            table.HasCheckConstraint(
+                CheckReservedWithinOutstanding,
+                "[ReservedAmount] >= 0 AND [ReservedAmount] <= [OutstandingAmount]"
+            );
+        });
         builder.Property(o => o.Id).UseIdentityColumn(seed: 1000);
         builder.Property(o => o.Reference).HasMaxLength(50).IsRequired();
         builder.Ignore(o => o.AvailableAmount);
-
-        // Phase 1: deliberately no rowversion and no CHECK (0 <= Reserved <= Outstanding).
-        // Both are among the fixes compared in phase 2 (docs/plan.md).
 
         builder.HasOne<Partner>().WithMany().HasForeignKey(o => o.PartnerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Customer>().WithMany().HasForeignKey(o => o.CustomerId).OnDelete(DeleteBehavior.Restrict);

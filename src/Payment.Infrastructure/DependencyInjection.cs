@@ -20,9 +20,10 @@ public static class DependencyInjection
             );
 
         // No EnableRetryOnFailure on purpose: the execution strategy re-runs whole operations,
-        // which would hide the concurrency behaviour explored in phase 2. Retries stay explicit.
+        // which would hide concurrency failures (docs/scenarios/lost-update.md). Retries stay explicit.
         services.AddDbContext<PaymentsDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<PaymentsDbContext>());
+        services.AddScoped<IObligationBalances, ObligationBalances>();
 
         services.AddSingleton(TimeProvider.System);
 

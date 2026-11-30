@@ -5,7 +5,7 @@ using Payment.Application.Payments;
 using Payment.Domain;
 using Payment.Domain.Obligations;
 using Payment.Domain.Payments;
-using Payment.IntegrationTests.Infrastructure;
+using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
 

@@ -160,19 +160,21 @@ SET AvailableAmount = AvailableAmount - @Amount
 WHERE Id = @Id AND AvailableAmount >= @Amount;
 ```
 
-- [ ] Перевіряти кількість змінених рядків; `CHECK (AvailableAmount >= 0)`; валідація позитивної суми.
-- [ ] Резервування і створення платежу — в одній локальній транзакції до виклику провайдера; не тримати транзакцію під час HTTP-виклику.
-- [ ] Звільняти резерв лише після підтвердженої невдачі; успішний платіж фіналізує резерв.
-- [ ] Дослідити, чому CHECK constraint не усуває lost update та подвійне списання.
-- [ ] Гонка webhook ↔ POST на одне зобов'язання: обидва роблять read → modify → SaveChanges, тож один затирає зміну іншого; наступний webhook отримує 409 `reservation_mismatch`, і платіж назавжди лишається `Processing`. Відтворити тестом.
-- [ ] Порівняти READ COMMITTED, READ COMMITTED SNAPSHOT, SNAPSHOT, SERIALIZABLE; поведінка при deadlock (error 1205).
-- [ ] Порівняльна таблиця підходів (коректність, latency, deadlocks) у `docs/scenarios/`.
-- [ ] Regression test (10 конкурентних запитів) — у PR pipeline в тому ж PR, що виправляє bug.
+- [x] Перевіряти кількість змінених рядків; `CHECK (AvailableAmount >= 0)`; валідація позитивної суми.
+- [x] Резервування і створення платежу — в одній локальній транзакції до виклику провайдера; не тримати транзакцію під час HTTP-виклику.
+- [x] Звільняти резерв лише після підтвердженої невдачі; успішний платіж фіналізує резерв.
+- [x] Дослідити, чому CHECK constraint не усуває lost update та подвійне списання.
+- [x] Гонка webhook ↔ POST на одне зобов'язання: обидва роблять read → modify → SaveChanges, тож один затирає зміну іншого; наступний webhook отримує 409 `reservation_mismatch`, і платіж назавжди лишається `Processing`. Відтворити тестом.
+- [x] Порівняти READ COMMITTED, READ COMMITTED SNAPSHOT, SNAPSHOT, SERIALIZABLE; поведінка при deadlock (error 1205).
+- [x] Порівняльна таблиця підходів (коректність, latency, deadlocks) у `docs/scenarios/`.
+- [x] Regression test (10 конкурентних запитів) — у PR pipeline в тому ж PR, що виправляє bug.
+
+Результат: [docs/scenarios/lost-update.md](scenarios/lost-update.md), [ADR 0004](adr/0004-obligation-balance-concurrency.md).
 
 Паралельно frontend:
 
-- [ ] Query keys, stale data, invalidation після mutation, обробка помилок.
-- [ ] Таблиця ownership для кожного state (див. фазу 5).
+- [x] Query keys, stale data, invalidation після mutation, обробка помилок.
+- [x] Таблиця ownership для кожного state (див. фазу 5): [docs/frontend-state.md](frontend-state.md).
 
 ### Фаза 3. Idempotency contract
 
@@ -381,4 +383,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 2: відтворити lost update тестом (п'ять конкурентних платежів по $300 на борг $1000 мають дати рівно три прийнятих), потім порівняти виправлення з таблиці фази 2. Точки наївності, які фаза 1 залишила навмисно, позначені коментарями в `Obligation`, `CreatePaymentHandler`, `CompletePaymentFromWebhookHandler` та `ObligationConfiguration`.
+Фаза 3: спершу контракт `docs/api-contracts/idempotency.md`, потім `Idempotency-Key` для `POST /api/payments` — унікальний індекс `PartnerId + Operation + Key`, hash запиту, replay збереженої відповіді, 409 для іншого payload, 202 під час обробки. На фронтенді ключ генерується один раз на відкриття форми.

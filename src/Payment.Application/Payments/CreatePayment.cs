@@ -9,18 +9,17 @@ namespace Payment.Application.Payments;
 
 public sealed record CreatePaymentCommand(int ObligationId, decimal Amount, string? Currency);
 
-/// <summary>
-/// POST /api/payments. Phase 1: deliberately naive.
-/// </summary>
+/// <summary>POST /api/payments.</summary>
 /// <remarks>
-/// The balance is checked and reserved in memory, then saved (read → modify → SaveChanges) with no
-/// concurrency control, so concurrent requests can over-reserve an obligation. That lost update is
-/// what phase 2 reproduces and fixes. There is no idempotency either (phase 3): a repeated POST
-/// creates a second payment.
+/// The reservation is one conditional UPDATE inside the transaction that inserts the payment (ADR 0004):
+/// concurrent requests cannot over-reserve an obligation (docs/scenarios/lost-update.md).
+/// No idempotency yet (phase 3): a repeated POST creates a second payment.
 /// </remarks>
 public sealed partial class CreatePaymentHandler(
     IApplicationDbContext db,
     ICurrentIdentity identity,
+    IObligationBalances balances,
+    PaymentCompletion completion,
     IPaymentProviderClient provider,
     TimeProvider time,
     ILogger<CreatePaymentHandler> logger
@@ -32,15 +31,8 @@ public sealed partial class CreatePaymentHandler(
         var operatorId = identity.OperatorId ?? throw new OperatorRequiredException();
         var amount = Validate(command);
 
-        var obligation = await db.Obligations.SingleOrDefaultAsync(
-            o => o.Id == command.ObligationId && o.PartnerId == identity.PartnerId,
-            cancellationToken
-        ) ?? throw new NotFoundException($"Obligation {command.ObligationId} was not found.");
-
-        // 1. Reserve and create the payment in one SaveChanges, before calling the provider.
-        var payment = CustomerPayment.Create(obligation, operatorId, amount, time.GetUtcNow());
-        db.Payments.Add(payment);
-        await db.SaveChangesAsync(cancellationToken);
+        // 1. Reserve and create the payment in one local transaction, before calling the provider.
+        var payment = await ReserveAndCreateAsync(command.ObligationId, operatorId, amount, cancellationToken);
 
         // 2. Call the provider outside any transaction. Not cancellable by the client: once the
         //    payment exists, abandoning the call half-way would only create more Unknown payments.
@@ -48,6 +40,63 @@ public sealed partial class CreatePaymentHandler(
 
         return await PaymentQueries.GetDetailsAsync(db, identity.PartnerId, payment.Id, CancellationToken.None)
             ?? throw new InvalidOperationException($"Payment {payment.Id} disappeared after creation.");
+    }
+
+    private async Task<CustomerPayment> ReserveAndCreateAsync(
+        int obligationId,
+        int operatorId,
+        Money amount,
+        CancellationToken cancellationToken
+    )
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+            if (await balances.TryReserveAsync(identity.PartnerId, obligationId, amount, cancellationToken))
+            {
+                var payment = CustomerPayment.CreateReserved(
+                    identity.PartnerId,
+                    obligationId,
+                    operatorId,
+                    amount,
+                    time.GetUtcNow()
+                );
+                db.Payments.Add(payment);
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return payment;
+            }
+
+            await transaction.RollbackAsync(cancellationToken);
+            await ThrowIfNotReservableAsync(obligationId, amount, cancellationToken);
+
+            // The rule says it fits now: a concurrent payment failed between the UPDATE and the read.
+            if (attempt == MaxReserveAttempts)
+            {
+                throw new DomainException(
+                    "insufficient_available_amount",
+                    $"Payment of {amount} could not be reserved on obligation {obligationId}; please retry."
+                );
+            }
+        }
+    }
+
+    private const int MaxReserveAttempts = 3;
+
+    /// <summary>
+    /// The conditional UPDATE matched no row. Let the domain rule say why, from the current state, so the
+    /// client gets the same error codes as before (404, obligation_not_active, insufficient_available_amount).
+    /// Returns normally only if the payment would fit after all.
+    /// </summary>
+    private async Task ThrowIfNotReservableAsync(int obligationId, Money amount, CancellationToken cancellationToken)
+    {
+        var obligation = await db
+            .Obligations.AsNoTracking()
+            .SingleOrDefaultAsync(o => o.Id == obligationId && o.PartnerId == identity.PartnerId, cancellationToken)
+            ?? throw new NotFoundException($"Obligation {obligationId} was not found.");
+
+        obligation.Reserve(amount); // throws the precise DomainException; on a detached copy, nothing is saved
     }
 
     private async Task SubmitToProviderAsync(CustomerPayment payment)
@@ -68,7 +117,7 @@ public sealed partial class CreatePaymentHandler(
                     break;
 
                 case ProviderSubmission.Rejected rejected:
-                    await FailRejectedAsync(payment.Id, payment.ObligationId, rejected.Reason);
+                    await FailRejectedAsync(payment.Id, rejected.Reason);
                     break;
             }
         }
@@ -80,25 +129,9 @@ public sealed partial class CreatePaymentHandler(
         }
     }
 
-    /// <summary>
-    /// The provider refused the payment: fail it and release its reservation.
-    /// </summary>
-    /// <remarks>
-    /// The entities tracked since before the HTTP call are stale: a webhook for another payment of the same
-    /// obligation may have settled in the meantime, and EF does not refresh tracked entities on a new query.
-    /// Writing the stale balance back would resurrect that reservation, so re-read both rows first.
-    /// (Concurrent writers are still unprotected: that is phase 2.)
-    /// </remarks>
-    private async Task FailRejectedAsync(Guid paymentId, int obligationId, string reason)
-    {
-        db.ChangeTracker.Clear();
-        var payment = await db.Payments.SingleAsync(p => p.Id == paymentId);
-        var obligation = await db.Obligations.SingleAsync(o => o.Id == obligationId);
-        if (payment.Complete(obligation, succeeded: false, null, reason, time.GetUtcNow()))
-        {
-            await db.SaveChangesAsync();
-        }
-    }
+    /// <summary>The provider refused the payment: fail it and release its reservation.</summary>
+    private Task<bool> FailRejectedAsync(Guid paymentId, string reason) =>
+        completion.CompleteAsync(paymentId, succeeded: false, null, reason, CancellationToken.None);
 
     private Task<int> SetStatusIfStillReservedAsync(Guid paymentId, PaymentStatus status, string? providerPaymentId) =>
         db

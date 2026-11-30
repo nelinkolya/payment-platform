@@ -1,6 +1,6 @@
 using Testcontainers.MsSql;
 
-namespace Payment.IntegrationTests.Infrastructure;
+namespace Payment.TestInfrastructure;
 
 /// <summary>
 /// One real SQL Server container per test collection. Never EF InMemory: the point of these
@@ -26,10 +26,4 @@ public sealed class SqlServerFixture : IAsyncLifetime
     public async ValueTask InitializeAsync() => await _container.StartAsync();
 
     public async ValueTask DisposeAsync() => await _container.DisposeAsync();
-}
-
-[CollectionDefinition(Name)]
-public sealed class SqlServerTestGroup : ICollectionFixture<SqlServerFixture>
-{
-    public const string Name = "SQL Server";
 }

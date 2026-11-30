@@ -4,9 +4,10 @@ namespace Payment.Domain.Obligations;
 /// A customer's debt, repaid by payments. Balance model: spec §3 and ADR 0002.
 /// </summary>
 /// <remarks>
-/// Phase 1 is deliberately naive: the balance is changed in memory (read → modify → SaveChanges)
-/// with no concurrency token and no CHECK constraints in the database. Phase 2 reproduces the
-/// resulting lost update with a test and compares fixes.
+/// These methods define the balance rules. Changing a loaded obligation and saving it is only safe
+/// while the row is locked: a plain read → modify → SaveChanges loses concurrent updates
+/// (docs/scenarios/lost-update.md). Production code goes through <c>IObligationBalances</c>
+/// (ADR 0004): an atomic conditional UPDATE for reservations, an UPDLOCK for completions.
 /// </remarks>
 public sealed class Obligation
 {

@@ -8,7 +8,7 @@ using Payment.Domain;
 using Payment.Domain.Obligations;
 using Payment.Infrastructure.Persistence;
 
-namespace Payment.IntegrationTests.Infrastructure;
+namespace Payment.TestInfrastructure;
 
 /// <summary>
 /// One database per test class (named after the class), one API host per test.
