@@ -1,8 +1,14 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Http.Resilience;
 using Payment.Application.Abstractions;
 using Payment.Domain;
+using Polly;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
 
 namespace Payment.Infrastructure.Provider;
 
@@ -13,33 +19,101 @@ public sealed class ProviderOptions
     /// <summary>Base URL of MockPaymentProvider, e.g. http://localhost:5090.</summary>
     public Uri BaseUrl { get; set; } = new("http://localhost:5090");
 
-    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+    public ProviderResilienceOptions Resilience { get; set; } = new();
+}
+
+/// <summary>The resilience pipeline around every provider call (ADR 0005).</summary>
+public sealed class ProviderResilienceOptions
+{
+    /// <summary>Upper bound for the whole call, all retries included.</summary>
+    public TimeSpan TotalTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>One attempt; a hung provider is abandoned after this and retried.</summary>
+    public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    public int MaxRetryAttempts { get; set; } = 3;
+
+    /// <summary>First retry delay; doubles each time (exponential), with jitter.</summary>
+    public TimeSpan BaseDelay { get; set; } = TimeSpan.FromMilliseconds(200);
+
+    public TimeSpan MaxDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Open the circuit when at least this share of attempts fails...</summary>
+    public double FailureRatio { get; set; } = 0.5;
+
+    /// <summary>...over at least this many attempts...</summary>
+    public int MinimumThroughput { get; set; } = 10;
+
+    /// <summary>...within this window.</summary>
+    public TimeSpan SamplingDuration { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long the circuit stays open before letting a trial call through.</summary>
+    public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(15);
 }
 
 /// <summary>
-/// HTTP client for MockPaymentProvider. Phase 1: one attempt, no retries, no circuit breaker (phase 4).
+/// HTTP client for MockPaymentProvider. Retries, timeouts and the circuit breaker live in the resilience
+/// pipeline configured in DependencyInjection (ADR 0005); this class turns the final outcome into a
+/// definite answer or <see cref="ProviderUnavailableException"/>.
 /// </summary>
+/// <remarks>
+/// Every attempt of one submission carries the same <c>Idempotency-Key</c> (our payment id), which is what
+/// makes retrying a POST safe: if an attempt charged the customer but its response was lost, the retry gets
+/// that same provider payment back instead of a second charge.
+/// </remarks>
 internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClient
 {
+    public const string IdempotencyKeyHeader = "Idempotency-Key";
+
+    /// <summary>
+    /// Set by the retry strategy when an attempt of this call ended without a definite answer (timeout,
+    /// network error, 408/429/5xx). After that, a later refusal no longer proves that nothing was charged.
+    /// </summary>
+    public static readonly ResiliencePropertyKey<bool> HadAmbiguousAttempt = new("provider.had-ambiguous-attempt");
+
     public async Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken)
     {
         HttpResponseMessage response;
+        var context = ResilienceContextPool.Shared.Get(cancellationToken);
         try
         {
-            response = await http.PostAsJsonAsync(
-                new Uri("payments", UriKind.Relative),
-                new SubmitRequest(paymentId.ToString(), amount.Amount, Money.Currency),
-                cancellationToken
-            );
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("payments", UriKind.Relative))
+            {
+                // Buffered, not a streaming JsonContent: the retry pipeline may send this request several
+                // times, and an attempt aborted by a timeout must not leave the body unreadable for the next.
+                Content = new StringContent(
+                    JsonSerializer.Serialize(
+                        new SubmitRequest(paymentId.ToString(), amount.Amount, Money.Currency),
+                        JsonSerializerOptions.Web
+                    ),
+                    Encoding.UTF8,
+                    "application/json"
+                ),
+            };
+            request.Headers.Add(IdempotencyKeyHeader, paymentId.ToString());
+            request.SetResilienceContext(context); // the retry strategy records ambiguous attempts on it
+            response = await http.SendAsync(request, cancellationToken);
         }
         catch (HttpRequestException ex)
         {
             throw new ProviderUnavailableException($"Provider unreachable: {ex.Message}", ex);
         }
+        catch (BrokenCircuitException ex)
+        {
+            // The circuit opened, possibly after earlier attempts of this very call: no definite answer.
+            throw new ProviderUnavailableException("Provider circuit is open.", ex);
+        }
+        catch (TimeoutRejectedException ex)
+        {
+            throw new ProviderUnavailableException("Provider did not answer in time.", ex);
+        }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             throw new ProviderUnavailableException("Provider did not answer in time.", ex);
         }
+
+        var hadAmbiguousAttempt = context.Properties.GetValue(HadAmbiguousAttempt, false);
+        ResilienceContextPool.Shared.Return(context);
 
         using (response)
         {
@@ -61,11 +135,17 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
                     : new ProviderSubmission.Accepted(body.Id);
             }
 
-            // 4xx: the provider refused the request, so no money moved. 408/429 and 5xx: no definite answer.
+            // A 4xx is a definite refusal (no money moved) only if it is the whole story:
+            // - not 408/429 (no answer yet) and not 409 (the key is already in use: a payment exists or is
+            //   being created under it);
+            // - and no earlier attempt of this call was ambiguous: that attempt may have charged, and a later
+            //   refusal does not undo it.
             var status = (int)response.StatusCode;
             if (
                 status is >= 400 and < 500
-                && response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
+                && response.StatusCode
+                    is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or HttpStatusCode.Conflict)
+                && !hadAmbiguousAttempt
             )
             {
                 return new ProviderSubmission.Rejected(
@@ -74,7 +154,10 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
             }
 
             throw new ProviderUnavailableException(
-                string.Create(CultureInfo.InvariantCulture, $"Provider returned {status}.")
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Provider returned {status}{(hadAmbiguousAttempt ? " after an ambiguous attempt" : "")}."
+                )
             );
         }
     }

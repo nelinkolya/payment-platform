@@ -243,3 +243,31 @@ fieldset.plain {
   color: var(--warn);
   font-size: 0.875rem;
 }
+
+.app-nav {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.app-nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.app-nav a.active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.simulation-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 40rem;
+}
+
+.simulation-form legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}

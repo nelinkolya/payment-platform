@@ -2,7 +2,7 @@
 
 Окремий сервіс (`src/MockPaymentProvider`, порт 5090, база `ProviderDb`), що імітує зовнішнього платіжного провайдера. Payment API звертається до нього лише через HTTP, а результат отримує webhook-ом.
 
-Стан на фазу 1. Симуляції збоїв (затримки, 429/5xx, timeouts, дублікати й out-of-order webhooks), idempotency key та refund додаються у фазі 4.
+Стан на фазу 4a. Дублікати й out-of-order webhooks — фаза 4b, refund — 4d.
 
 ## `POST /payments`
 
@@ -26,11 +26,11 @@ Content-Type: application/json
 - **202 Accepted** + `Location: /payments/{id}`, тіло — платіж зі статусом `pending`.
 - **400** — ValidationProblemDetails. Payment API трактує будь-який 4xx (крім 408/429) як остаточну відмову: гроші не рухались, платіж → `Failed`, резерв звільняється.
 
-Без idempotency: повторний запит створює другий платіж у провайдера. Це навмисно до фази 4.
+**Idempotency.** Заголовок `Idempotency-Key` (до 100 символів, необов'язковий). Повтор із тим самим ключем і тим самим вмістом повертає вже створений платіж: **202**, той самий `id`, заголовок `Idempotent-Replayed: true`. Повтор з іншим вмістом → **409**. Унікальність забезпечує фільтрований унікальний індекс, а не попередня перевірка. Без ключа кожен запит — новий платіж. Payment API завжди надсилає `Idempotency-Key = payment.id`, однаковий для всіх повторів.
 
-## `GET /payments/{id}`
+## `GET /payments/{id}`, `GET /payments?merchantReference=…`
 
-200 з тим самим тілом, або 404.
+200 з тим самим тілом (або 404). Пошук за `merchantReference` повертає список: так мерчант дізнається, що сталося з запитом, відповіді на який не отримав (reconciliation, фаза 4c).
 
 ```json
 {
@@ -47,16 +47,30 @@ Content-Type: application/json
 
 `status`: `pending` → `succeeded` | `declined`.
 
+## Симуляції збоїв: `GET` / `PUT /simulation/settings`, `POST /simulation/reset`
+
+Налаштування в пам'яті процесу. Те саме доступне на сторінці **Provider simulation** у дашборді (через dev-proxy `/provider/*`).
+
+| Поле | Що робить |
+|---|---|
+| `failNextRequests`, `failureStatusCode` (400/429/500/502/503), `retryAfterSeconds` | Наступні N запитів `POST /payments` одразу відповідають цим статусом, нічого не створюючи. Для 429/503 додається `Retry-After`. |
+| `failureRate` (0–1) | Решта запитів падають так само з цією ймовірністю. |
+| `timeoutNextRequests`, `timeoutMode`, `hangMs` | Наступні N запитів зависають на `hangMs`, потім 504. `beforeProcessing` — нічого не створено; `afterCharge` — платіж створено (гроші списано), але відповідь «загублено». |
+| `latencyMs` | Затримка перед обробкою кожного запиту. |
+| `processingDelayMs`, `declineCents` | Час до рішення й webhook-а; центи, що означають відмову. |
+
+Спершу спрацьовують лічильники «наступні N», потім ймовірність. Тому тести можуть описати точний сценарій. Відповідь містить також лічильники `paymentRequests`, `failed`, `timedOut`, `replayed`.
+
 ## Обробка та правило результату
 
-Після `Simulation:ProcessingDelay` (за замовчуванням 1 с) провайдер визначає результат:
+Після `processingDelayMs` (за замовчуванням 1 с) провайдер визначає результат:
 
-- центи суми дорівнюють `Simulation:DeclineCents` (за замовчуванням **13**, тобто `$10.13`, `$2.13`) → `declined`, `declineReason: "insufficient_funds"`;
+- центи суми дорівнюють `declineCents` (за замовчуванням **13**, тобто `$10.13`, `$2.13`) → `declined`, `declineReason: "insufficient_funds"`;
 - будь-яка інша сума → `succeeded`.
 
 Детерміноване правило дає тестам і E2E обидва шляхи без налаштувань під час виконання.
 
-Черга обробки в пам'яті. Після перезапуску провайдер повторно ставить у чергу всі `pending` платежі з бази.
+Черга обробки в пам'яті. Після перезапуску провайдер повторно ставить у чергу всі `pending` платежі та платежі з недоставленим webhook-ом.
 
 ## Webhook до Payment API
 

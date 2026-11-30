@@ -24,7 +24,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PUT'
   /** Already-serialized JSON. Callers serialize so they control number formatting (see payments/api.ts). */
   json?: string
   headers?: Record<string, string>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Separate from TestInfrastructure: Payment.Api and MockPaymentProvider both define Program. -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MockPaymentProvider\MockPaymentProvider.csproj" />
+    <ProjectReference Include="..\..\src\Payment.Infrastructure\Payment.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\TestInfrastructure\SqlServerFixture.cs" Link="Shared\SqlServerFixture.cs" />
+    <Compile Include="..\TestInfrastructure\Concurrently.cs" Link="Shared\Concurrently.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.MsSql" />
+  </ItemGroup>
+</Project>

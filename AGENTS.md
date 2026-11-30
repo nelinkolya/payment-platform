@@ -24,6 +24,7 @@ tests/UnitTests             xUnit v3, no I/O
 tests/IntegrationTests      xUnit v3 + Testcontainers.MsSql (real SQL Server, never EF InMemory)
 tests/ConcurrencyTests      concurrent HTTP races on real SQL Server (PR pipeline) + Investigation/ (explicit, slow)
 tests/TestInfrastructure    shared fixtures: SQL Server container, API host, fake provider, Concurrently.RunAsync
+tests/ProviderTests         the API's real provider client vs the real mock provider on Kestrel (separate: both apps define Program)
 tests/EndToEndTests         Playwright; starts Api, MockPaymentProvider and the web app itself
 ```
 
@@ -54,6 +55,7 @@ Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project wi
 - **Transactions:** reserve + create payment (+ outbox) in one local transaction; never hold a transaction open across an HTTP call to the provider.
 - **No hidden retries:** no `EnableRetryOnFailure`. Retries are explicit and visible.
 - **Idempotency (docs/api-contracts/idempotency.md):** state-creating POSTs take an `Idempotency-Key`. Uniqueness comes from the unique index `(PartnerId, Operation, Key)`, never from a check-then-insert; a 2601/2627 means "another request won" — read its record and replay. Insert the key first in the transaction. Clients create one key per intent and reuse it for retries.
+- **Provider calls (ADR 0005):** through the typed client and its resilience pipeline only; every attempt carries `Idempotency-Key = payment.id`. Never retry a non-idempotent request. Exhausted retries / open circuit / timeout mean `Unknown`, never `Failed`.
 - **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in America/New_York (Jacksonville, FL); working days follow the US Federal Reserve holiday calendar.
 - **Errors:** RFC 9457 ProblemDetails with a stable `code`.
 - **Tests:** every fixed bug gets a regression test in the same PR. Concurrency tests start requests together deterministically (`Barrier` / `TaskCompletionSource`, separate DbContexts or HTTP clients) — never rely on `Task.Delay` to provoke a race. Assert HTTP responses and the final database state.
