@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MockPaymentProvider/MockPaymentProvider.csproj" />
+    <Project Path="src/Payment.Api/Payment.Api.csproj" />
+    <Project Path="src/Payment.Application/Payment.Application.csproj" />
+    <Project Path="src/Payment.Domain/Payment.Domain.csproj" />
+    <Project Path="src/Payment.Infrastructure/Payment.Infrastructure.csproj" />
+    <Project Path="src/Payment.ServiceDefaults/Payment.ServiceDefaults.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/IntegrationTests/Payment.IntegrationTests.csproj" />
+    <Project Path="tests/UnitTests/Payment.UnitTests.csproj" />
+  </Folder>
+</Solution>

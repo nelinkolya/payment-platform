@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- Shared with Payment.Api: one place for machine-specific overrides (e.g. a remote Docker host). -->
+    <UserSecretsId>payment-platform</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Payment.ServiceDefaults\Payment.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>
