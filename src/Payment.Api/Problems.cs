@@ -57,6 +57,12 @@ internal sealed class ApplicationExceptionHandler(IProblemDetailsService problem
                 badRequest.Message,
                 "validation_failed"
             ),
+            RequestRejectedException rejected => Problem(
+                StatusCodes.Status400BadRequest,
+                "Bad request",
+                rejected.Message,
+                rejected.Code
+            ),
             NotFoundException notFound => Problem(
                 StatusCodes.Status404NotFound,
                 "Not found",

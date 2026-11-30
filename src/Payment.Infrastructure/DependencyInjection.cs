@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddDbContext<PaymentsDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<PaymentsDbContext>());
         services.AddScoped<IObligationBalances, ObligationBalances>();
+        services.AddSingleton<IDatabaseErrors, SqlServerDatabaseErrors>();
 
         services.AddSingleton(TimeProvider.System);
 

@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Payment.Application.Idempotency;
 using Payment.Application.Identities;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
@@ -7,8 +9,9 @@ namespace Payment.Application;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddApplication(this IServiceCollection services)
+    public static IServiceCollection AddApplication(this IServiceCollection services, IConfiguration configuration)
     {
+        services.Configure<IdempotencyOptions>(configuration.GetSection(IdempotencyOptions.SectionName));
         services.AddScoped<PaymentCompletion>();
         services.AddScoped<CreatePaymentHandler>();
         services.AddScoped<CompletePaymentFromWebhookHandler>();

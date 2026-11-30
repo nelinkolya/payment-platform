@@ -27,6 +27,7 @@ interface RequestOptions {
   method?: 'GET' | 'POST'
   /** Already-serialized JSON. Callers serialize so they control number formatting (see payments/api.ts). */
   json?: string
+  headers?: Record<string, string>
   signal?: AbortSignal
 }
 
@@ -40,7 +41,11 @@ function identityHeaders(): Record<string, string> {
  * ProblemDetails → ApiError.
  */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...identityHeaders() }
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...identityHeaders(),
+    ...options.headers,
+  }
   if (options.json !== undefined) {
     headers['Content-Type'] = 'application/json'
   }

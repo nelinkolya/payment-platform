@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Payment.Application.Idempotency;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
@@ -20,6 +21,8 @@ public interface IApplicationDbContext
     DbSet<Obligation> Obligations { get; }
 
     DbSet<CustomerPayment> Payments { get; }
+
+    DbSet<IdempotencyRecord> IdempotencyRecords { get; }
 
     ChangeTracker ChangeTracker { get; }
 

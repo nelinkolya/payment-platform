@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130183105_ObligationBalanceChecks";
+    public override string LastMigrationId => "20261130195819_IdempotencyRecords";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,74 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("Payment.Application.Idempotency.IdempotencyRecord", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTimeOffset?>("CompletedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(64)")
+                    .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<string>("Operation")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(50)");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.Property<byte[]>("RequestHash")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("binary(32)")
+                    .IsFixedLength();
+
+                b.Property<Guid>("ResourceId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ResponseBody")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("ResponseLocation")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int?>("ResponseStatusCode")
+                    .HasColumnType("int");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ExpiresAt");
+
+                b.HasIndex("PartnerId", "Operation", "Key")
+                    .IsUnique()
+                    .HasDatabaseName("UX_IdempotencyRecords_Scope");
+
+                b.ToTable("IdempotencyRecords");
+            });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>
             {
@@ -331,6 +399,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PartnerId", "Status", "CreatedAt");
 
                 b.ToTable("Payments");
+            });
+
+        modelBuilder.Entity("Payment.Application.Idempotency.IdempotencyRecord", b =>
+            {
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>

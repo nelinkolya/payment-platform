@@ -1,8 +1,8 @@
-using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Payment.Api;
 using Payment.Api.Identity;
 using Payment.Application;
+using Payment.Application.Common;
 using Payment.Infrastructure;
 using Payment.Infrastructure.Persistence;
 using Payment.ServiceDefaults;
@@ -10,7 +10,7 @@ using Payment.ServiceDefaults;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddServiceDefaults();
-builder.Services.AddApplication();
+builder.Services.AddApplication(builder.Configuration);
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<CurrentIdentity>();
 builder.Services.AddScoped<Payment.Application.Abstractions.ICurrentIdentity>(sp =>
@@ -22,9 +22,9 @@ builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(options =>
     options.ThrowOnBadRequest = true
 );
-builder.Services.ConfigureHttpJsonOptions(options =>
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter())
-);
+
+// Same JSON shape as responses stored for idempotent replay.
+builder.Services.ConfigureHttpJsonOptions(options => JsonDefaults.Configure(options.SerializerOptions));
 builder.Services.AddHealthChecks().AddDbContextCheck<PaymentsDbContext>(tags: [ServiceDefaultsExtensions.ReadyTag]);
 
 var app = builder.Build();

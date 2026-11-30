@@ -57,6 +57,9 @@ public sealed class ScenarioDatabase
 
     public PaymentsDbContext NewPaymentsContext() => NewPaymentsContext(ConnectionString);
 
+    public Task ExecuteAsync(string sql, CancellationToken cancellationToken) =>
+        ExecuteAsync(ConnectionString, sql, cancellationToken);
+
     public async Task<int> CreateObligationAsync(decimal principal, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(ConnectionString);

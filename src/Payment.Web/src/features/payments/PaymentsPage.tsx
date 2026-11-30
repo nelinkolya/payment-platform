@@ -6,6 +6,7 @@ import {
   paymentStatuses,
   usePaymentUntilFinal,
   usePayments,
+  type CreatePaymentInput,
   type PaymentStatus,
 } from './api'
 import { CreatePaymentDialog } from './CreatePaymentDialog'
@@ -18,6 +19,8 @@ export function PaymentsPage() {
   const [creating, setCreating] = useState(false)
   // Payments created here that are not final yet; each is followed until it settles.
   const [tracked, setTracked] = useState<string[]>([])
+  // A payment request whose outcome is unknown outlives the dialog, with its idempotency key.
+  const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
   const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
 
   const totalPages = data ? Math.max(1, Math.ceil(data.totalCount / data.pageSize)) : 1
@@ -42,9 +45,16 @@ export function PaymentsPage() {
           </select>
         </label>
         <button type="button" className="primary" onClick={() => setCreating(true)}>
-          New payment
+          {unresolved ? 'Resume payment' : 'New payment'}
         </button>
       </div>
+
+      {unresolved && !creating && (
+        <p role="status" className="warning">
+          A payment of {formatMoney(Number(unresolved.amount))} has no known outcome yet. Use
+          “Resume payment” to retry it safely.
+        </p>
+      )}
 
       {isPending ? (
         <p className="muted">Loading payments…</p>
@@ -114,6 +124,8 @@ export function PaymentsPage() {
 
       {creating && (
         <CreatePaymentDialog
+          resume={unresolved}
+          onUnresolvedChange={setUnresolved}
           onClose={() => setCreating(false)}
           onCreated={(payment) => {
             if (!isFinal(payment.status)) setTracked((ids) => [...ids, payment.id])

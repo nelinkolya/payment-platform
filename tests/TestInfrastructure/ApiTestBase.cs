@@ -90,22 +90,41 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         return await db.Obligations.AsNoTracking().SingleAsync(o => o.Id == id, Ct);
     }
 
-    protected static async Task<HttpResponseMessage> PostPaymentAsync(
+    /// <summary>POST /api/payments with a fresh Idempotency-Key: a new intent every call.</summary>
+    protected static Task<HttpResponseMessage> PostPaymentAsync(
         HttpClient client,
         int obligationId,
         decimal amount,
         string currency = "USD"
-    ) =>
-        await client.PostAsJsonAsync(
-            "/api/payments",
-            new
-            {
-                obligationId,
-                amount,
-                currency,
-            },
-            Ct
-        );
+    ) => PostPaymentWithKeyAsync(client, Guid.NewGuid().ToString(), obligationId, amount, currency);
+
+    /// <summary>POST /api/payments with the given Idempotency-Key; null sends no header.</summary>
+    protected static async Task<HttpResponseMessage> PostPaymentWithKeyAsync(
+        HttpClient client,
+        string? idempotencyKey,
+        int obligationId,
+        decimal amount,
+        string currency = "USD"
+    )
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/payments")
+        {
+            Content = JsonContent.Create(
+                new
+                {
+                    obligationId,
+                    amount,
+                    currency,
+                }
+            ),
+        };
+        if (idempotencyKey is not null)
+        {
+            request.Headers.Add("Idempotency-Key", idempotencyKey);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
 
     protected async Task<PaymentDetails> CreatePaymentAsync(int obligationId, decimal amount)
     {
