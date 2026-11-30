@@ -7,7 +7,7 @@ const apiUrl = process.env.PAYMENT_API_URL ?? 'http://localhost:5080'
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5173,
+    port: 5180,
     strictPort: true,
     proxy: {
       '/api': { target: apiUrl, changeOrigin: true },

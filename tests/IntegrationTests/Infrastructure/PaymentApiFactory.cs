@@ -1,16 +1,39 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Payment.Application.Abstractions;
 
 namespace Payment.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Hosts Payment.Api in-process, pointed at the given SQL Server connection string.
+/// Hosts Payment.Api in-process against a real SQL Server database, with a fake payment provider.
 /// </summary>
-public sealed class PaymentApiFactory(string paymentsConnectionString) : WebApplicationFactory<Program>
+public sealed class PaymentApiFactory(string paymentsConnectionString, bool migrateOnStartup = true)
+    : WebApplicationFactory<Program>
 {
+    public FakePaymentProvider Provider { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Payments", paymentsConnectionString);
+        builder.UseSetting("Database:MigrateOnStartup", migrateOnStartup ? "true" : "false");
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IPaymentProviderClient>();
+            services.AddSingleton<IPaymentProviderClient>(Provider);
+        });
+    }
+}
+
+internal static class ServiceCollectionTestExtensions
+{
+    public static void RemoveAll<T>(this IServiceCollection services)
+    {
+        foreach (var descriptor in services.Where(d => d.ServiceType == typeof(T)).ToList())
+        {
+            services.Remove(descriptor);
+        }
     }
 }

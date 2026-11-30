@@ -1,0 +1,56 @@
+import { useCallback, useMemo } from 'react'
+import { useSearchParams } from 'react-router'
+import { paymentStatuses, type PaymentFilters, type PaymentStatus } from './api'
+
+export const PAGE_SIZE = 20
+
+function parseStatus(value: string | null): PaymentStatus | undefined {
+  return paymentStatuses.find((s) => s === value)
+}
+
+function parsePage(value: string | null): number {
+  const page = Number(value)
+  return Number.isInteger(page) && page > 0 ? page : 1
+}
+
+/**
+ * Applied filters and pagination live in the URL (?status=Failed&page=2): shareable, survive reload,
+ * and back/forward work. The URL is the single source of truth; nothing is copied into React state.
+ */
+export function usePaymentFilters() {
+  const [params, setParams] = useSearchParams()
+
+  const filters: PaymentFilters = useMemo(
+    () => ({
+      status: parseStatus(params.get('status')),
+      page: parsePage(params.get('page')),
+      pageSize: PAGE_SIZE,
+    }),
+    [params],
+  )
+
+  const setStatus = useCallback(
+    (status: PaymentStatus | undefined) =>
+      setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        if (status) next.set('status', status)
+        else next.delete('status')
+        next.delete('page') // a new filter starts from the first page
+        return next
+      }),
+    [setParams],
+  )
+
+  const setPage = useCallback(
+    (page: number) =>
+      setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        if (page > 1) next.set('page', String(page))
+        else next.delete('page')
+        return next
+      }),
+    [setParams],
+  )
+
+  return { filters, setStatus, setPage }
+}

@@ -1,0 +1,136 @@
+import { useCallback, useState } from 'react'
+import { ApiError } from '../../api/client'
+import { formatDateTime, formatMoney } from '../../format'
+import {
+  isFinal,
+  paymentStatuses,
+  usePaymentUntilFinal,
+  usePayments,
+  type PaymentStatus,
+} from './api'
+import { CreatePaymentDialog } from './CreatePaymentDialog'
+import { usePaymentFilters } from './usePaymentFilters'
+
+export function PaymentsPage() {
+  const { filters, setStatus, setPage } = usePaymentFilters()
+  const { data, isPending, isError, error, isPlaceholderData } = usePayments(filters)
+  // Dialog visibility is local UI state: no other component cares about it.
+  const [creating, setCreating] = useState(false)
+  // Payments created here that are not final yet; each is followed until it settles.
+  const [tracked, setTracked] = useState<string[]>([])
+  const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
+
+  const totalPages = data ? Math.max(1, Math.ceil(data.totalCount / data.pageSize)) : 1
+
+  return (
+    <section className="payments">
+      <div className="toolbar">
+        <h2>Payments</h2>
+        <label>
+          Status
+          <select
+            aria-label="Status filter"
+            value={filters.status ?? ''}
+            onChange={(e) => setStatus((e.target.value || undefined) as PaymentStatus | undefined)}
+          >
+            <option value="">All</option>
+            {paymentStatuses.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="primary" onClick={() => setCreating(true)}>
+          New payment
+        </button>
+      </div>
+
+      {isPending ? (
+        <p className="muted">Loading payments…</p>
+      ) : isError ? (
+        <p role="alert" className="error">
+          Could not load payments: {error instanceof ApiError ? error.message : 'network error'}
+        </p>
+      ) : data.items.length === 0 ? (
+        <p className="muted">
+          No payments{filters.status ? ` with status ${filters.status}` : ''}.
+        </p>
+      ) : (
+        <table aria-busy={isPlaceholderData}>
+          <thead>
+            <tr>
+              <th>Created</th>
+              <th>Customer</th>
+              <th>Obligation</th>
+              <th className="num">Amount</th>
+              <th>Status</th>
+              <th>Operator</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.items.map((p) => (
+              <tr key={p.id} data-payment-id={p.id}>
+                <td>{formatDateTime(p.createdAt)}</td>
+                <td>{p.customerName}</td>
+                <td>{p.obligationReference}</td>
+                <td className="num">{formatMoney(p.amount)}</td>
+                <td>
+                  <span
+                    className={`status status-${p.status.toLowerCase()}`}
+                    title={p.failureReason ?? undefined}
+                  >
+                    {p.status}
+                  </span>
+                </td>
+                <td>{p.createdBy}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {data && data.totalCount > 0 && (
+        <nav className="pager" aria-label="Pagination">
+          <button
+            type="button"
+            disabled={filters.page <= 1}
+            onClick={() => setPage(filters.page - 1)}
+          >
+            Previous
+          </button>
+          <span>
+            Page {filters.page} of {totalPages} · {data.totalCount} payments
+          </span>
+          <button
+            type="button"
+            disabled={filters.page >= totalPages}
+            onClick={() => setPage(filters.page + 1)}
+          >
+            Next
+          </button>
+        </nav>
+      )}
+
+      {creating && (
+        <CreatePaymentDialog
+          onClose={() => setCreating(false)}
+          onCreated={(payment) => {
+            if (!isFinal(payment.status)) setTracked((ids) => [...ids, payment.id])
+          }}
+        />
+      )}
+      {tracked.map((id) => (
+        <PaymentTracker key={id} id={id} onFinal={untrack} />
+      ))}
+    </section>
+  )
+}
+
+function PaymentTracker({ id, onFinal }: { id: string; onFinal: (id: string) => void }) {
+  usePaymentUntilFinal(
+    id,
+    useCallback(() => onFinal(id), [id, onFinal]),
+  )
+  return null
+}

@@ -1,0 +1,152 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Json;
+using System.Threading.Channels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace MockPaymentProvider.Payments;
+
+/// <summary>Queue of payments waiting to be processed or to have their webhook delivered.</summary>
+public sealed class PendingPayments
+{
+    private readonly Channel<Guid> _channel = Channel.CreateUnbounded<Guid>();
+
+    /// <summary>Never blocks and never fails: the channel is unbounded.</summary>
+    public void Enqueue(Guid paymentId) => _channel.Writer.TryWrite(paymentId);
+
+    public IAsyncEnumerable<Guid> ReadAllAsync(CancellationToken cancellationToken) =>
+        _channel.Reader.ReadAllAsync(cancellationToken);
+}
+
+/// <summary>
+/// Decides each payment's outcome after a delay, stores it, then notifies the merchant by webhook.
+/// </summary>
+/// <remarks>
+/// Work is resumable from the database: on startup every payment that is still pending, or final but
+/// with an undelivered webhook, is queued again. So a crash between "decided" and "notified" delays
+/// the webhook instead of losing it. Phase 1 still makes one delivery attempt per run, without
+/// signature or backoff (phase 4).
+/// </remarks>
+public sealed partial class PaymentProcessor(
+    PendingPayments queue,
+    IServiceScopeFactory scopes,
+    IHttpClientFactory httpClients,
+    IOptions<SimulationOptions> options,
+    TimeProvider time,
+    ILogger<PaymentProcessor> logger
+) : BackgroundService
+{
+    public const string WebhookClientName = "webhooks";
+
+    private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await RequeueUnfinishedAsync(stoppingToken);
+
+        await foreach (var paymentId in queue.ReadAllAsync(stoppingToken))
+        {
+            // Each payment is processed independently so that one slow webhook does not delay the rest.
+            var task = ProcessAsync(paymentId, stoppingToken);
+            _inFlight.TryAdd(task, 0);
+            _ = task.ContinueWith(t => _inFlight.TryRemove(t, out _), TaskScheduler.Default);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        // Let in-flight work observe cancellation and finish (its catch blocks log everything).
+        await Task.WhenAll(_inFlight.Keys)
+            .WaitAsync(cancellationToken)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
+
+    private async Task RequeueUnfinishedAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ProviderDbContext>();
+        var unfinished = await db
+            .Payments.Where(p => p.Status == ProviderPaymentStatus.Pending || p.WebhookDeliveredAt == null)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var id in unfinished)
+        {
+            queue.Enqueue(id);
+        }
+    }
+
+    private async Task ProcessAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Yield(); // run off the reader loop
+            var simulation = options.Value;
+
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ProviderDbContext>();
+            var payment = await db.Payments.SingleAsync(p => p.Id == paymentId, cancellationToken);
+
+            if (payment.Status == ProviderPaymentStatus.Pending)
+            {
+                await Task.Delay(simulation.ProcessingDelay, time, cancellationToken);
+                var decline = simulation.ShouldDecline(payment.Amount);
+                payment.Complete(!decline, decline ? "insufficient_funds" : null, time.GetUtcNow());
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            if (payment.WebhookDeliveredAt is not null)
+            {
+                return;
+            }
+
+            var http = httpClients.CreateClient(WebhookClientName);
+            using var response = await http.PostAsJsonAsync(
+                simulation.WebhookUrl,
+                new Webhook(
+                    payment.Id.ToString(),
+                    payment.MerchantReference,
+                    payment.Status == ProviderPaymentStatus.Succeeded ? "succeeded" : "declined",
+                    payment.DeclineReason
+                ),
+                cancellationToken
+            );
+
+            if (response.IsSuccessStatusCode)
+            {
+                payment.MarkWebhookDelivered(time.GetUtcNow());
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                LogWebhookRejected(logger, paymentId, (int)response.StatusCode);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Shutting down; unfinished payments are queued again on the next start.
+        }
+#pragma warning disable CA1031 // A background worker must log every failure instead of failing silently.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogProcessingFailed(logger, ex, paymentId);
+        }
+    }
+
+    private sealed record Webhook(
+        string ProviderPaymentId,
+        string MerchantReference,
+        string Status,
+        string? DeclineReason
+    );
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Webhook for payment {PaymentId} was rejected with {StatusCode}"
+    )]
+    private static partial void LogWebhookRejected(ILogger logger, Guid paymentId, int statusCode);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Processing payment {PaymentId} failed")]
+    private static partial void LogProcessingFailed(ILogger logger, Exception exception, Guid paymentId);
+}

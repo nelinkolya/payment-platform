@@ -62,7 +62,8 @@
 Стан: `Created → Reserved → Processing → Succeeded | Failed | Unknown`, `Unknown → Reconciliation → Succeeded | Failed | Unknown`. Діаграма — у [plan.md](plan.md#фаза-4-payment-processing-та-distributed-systems).
 
 - Кінцеві стани: `Succeeded`, `Failed`. З кінцевого стану переходів немає. Повторна чи запізніла подія для платежу в кінцевому стані ігнорується й логується (фаза 4).
-- Фаза 1 реалізує спрощений шлях: `Reserved → Processing → Succeeded | Failed` через webhook провайдера.
+- Фаза 1 реалізує спрощений шлях: `Reserved → Processing → Succeeded | Failed` через webhook провайдера. Якщо провайдер не дав визначеної відповіді (timeout, 5xx, мережа) — `Unknown` з резервом; запізнілий webhook завершує такий платіж. Відмова провайдера (4xx) — одразу `Failed`.
+- Контракт провайдера — [api-contracts/mock-provider.md](api-contracts/mock-provider.md).
 - Кожна спроба у провайдера — окремий `PaymentAttempt` зі стабільним ключем ідемпотентності для провайдера (фаза 4).
 
 ## 5. Partner та Operator
@@ -74,10 +75,12 @@
 | `X-Partner-Id` | Так, для всіх `/api/*` | Код партнера з таблиці `Partners`, наприклад `acme`. Порівняння без урахування регістру. |
 | `X-Operator-Id` | Так, для запитів, що змінюють дані з dashboard | Код оператора цього партнера, наприклад `alice`. |
 
-- Немає `X-Partner-Id` або партнер невідомий → **401** (ProblemDetails).
-- Оператор не належить партнерові → **403**.
+- Немає `X-Partner-Id` → **401** `partner_required`; партнер невідомий → **401** `unknown_partner`.
+- Запит, що змінює дані, без `X-Operator-Id` → **401** `operator_required`.
+- Оператор не належить партнерові → **403** `operator_not_in_partner`.
 - Кожен партнер бачить і змінює лише свої дані. Чужий ресурс → **404**, а не 403, щоб не розкривати факт існування.
-- Партнери та оператори створюються seed-даними. CRUD для них немає.
+- Партнери та оператори створюються seed-даними в міграції (`acme`: `alice`, `bob`; `globex`: `carol`). CRUD для них немає. Список для перемикача — `GET /api/identities` (без заголовків).
+- Webhook провайдера (`POST /api/webhooks/provider`) не належить жодному партнерові й заголовків не потребує.
 - Dashboard: перемикач «партнер / оператор» у шапці, вибір зберігається в `localStorage` і додається до кожного запиту. Два вікна браузера з різними операторами — основа сценаріїв фази 6.
 
 ## 6. Час

@@ -1,6 +1,4 @@
 using System.Net;
-using Microsoft.Extensions.DependencyInjection;
-using Payment.Infrastructure.Persistence;
 using Payment.IntegrationTests.Infrastructure;
 
 namespace Payment.IntegrationTests;
@@ -12,12 +10,6 @@ public sealed class HealthCheckTests(SqlServerFixture sqlServer)
     public async Task Ready_is_healthy_when_the_payments_database_is_reachable()
     {
         await using var factory = new PaymentApiFactory(sqlServer.GetConnectionString("HealthCheckTests"));
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
-            await db.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
-        }
-
         using var client = factory.CreateClient();
 
         var response = await client.GetAsync(
@@ -32,7 +24,10 @@ public sealed class HealthCheckTests(SqlServerFixture sqlServer)
     [Fact]
     public async Task Ready_is_unhealthy_but_live_is_healthy_when_the_database_does_not_exist()
     {
-        await using var factory = new PaymentApiFactory(sqlServer.GetConnectionString("DatabaseThatWasNeverCreated"));
+        await using var factory = new PaymentApiFactory(
+            sqlServer.GetConnectionString("DatabaseThatWasNeverCreated"),
+            migrateOnStartup: false
+        );
         using var client = factory.CreateClient();
 
         var ready = await client.GetAsync(

@@ -19,9 +19,10 @@ src/Payment.Infrastructure  EF Core (PaymentsDbContext), external clients
 src/Payment.Api             ASP.NET Core host, composition root (port 5080)
 src/Payment.ServiceDefaults OpenTelemetry, health checks, ProblemDetails shared by all services
 src/MockPaymentProvider     separate service with its own database (port 5090)
-src/Payment.Web             React + TypeScript + Vite + TanStack Query (port 5173, proxies /api and /health)
+src/Payment.Web             React + TypeScript + Vite + TanStack Query (port 5180, proxies /api and /health)
 tests/UnitTests             xUnit v3, no I/O
 tests/IntegrationTests      xUnit v3 + Testcontainers.MsSql (real SQL Server, never EF InMemory)
+tests/EndToEndTests         Playwright; starts Api, MockPaymentProvider and the web app itself
 ```
 
 ## Commands
@@ -31,7 +32,10 @@ docker compose up -d                                  # SQL Server :14330 (Payme
 dotnet build                                          # warnings are errors
 dotnet test --project tests/UnitTests
 dotnet test --project tests/IntegrationTests          # needs Docker (DOCKER_HOST is honoured)
-dotnet run --project src/Payment.Api
+dotnet run --project src/Payment.Api                  # applies migrations on start (Development)
+dotnet run --project src/MockPaymentProvider          # port 5090; amounts ending in .13 are declined
+dotnet ef migrations add <Name> --project src/Payment.Infrastructure --startup-project src/Payment.Api --output-dir Persistence/Migrations
+cd tests/EndToEndTests && npx playwright test       # needs the database (docker compose) running
 dotnet csharpier format .                             # C# formatting; CI runs `csharpier check`
 cd src/Payment.Web && npm run dev | npm run test:run | npm run lint | npm run typecheck | npm run format
 ```

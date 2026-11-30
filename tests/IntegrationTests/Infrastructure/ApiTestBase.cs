@@ -1,0 +1,143 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Payment.Application.Payments;
+using Payment.Domain;
+using Payment.Domain.Obligations;
+using Payment.Infrastructure.Persistence;
+
+namespace Payment.IntegrationTests.Infrastructure;
+
+/// <summary>
+/// One database per test class (named after the class), one API host per test.
+/// Tests stay independent by creating their own obligation instead of sharing seeded ones.
+/// </summary>
+public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
+{
+    public const int AcmePartnerId = 1;
+    public const int AcmeCustomerId = 1;
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    private int _nextObligation;
+
+    protected PaymentApiFactory Factory { get; private set; } = null!;
+
+    protected FakePaymentProvider Provider => Factory.Provider;
+
+    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public ValueTask InitializeAsync()
+    {
+        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name));
+        _ = Factory.Server; // start the host now: applies migrations
+        return ValueTask.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Factory.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>A client acting as a partner (and optionally an operator) via the spec §5 headers.</summary>
+    protected HttpClient ClientFor(string? partner = "acme", string? @operator = "alice")
+    {
+        var client = Factory.CreateClient();
+        if (partner is not null)
+        {
+            client.DefaultRequestHeaders.Add("X-Partner-Id", partner);
+        }
+
+        if (@operator is not null)
+        {
+            client.DefaultRequestHeaders.Add("X-Operator-Id", @operator);
+        }
+
+        return client;
+    }
+
+    protected async Task<int> CreateObligationAsync(
+        decimal principal,
+        int partnerId = AcmePartnerId,
+        int customerId = AcmeCustomerId
+    )
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        var obligation = new Obligation(
+            0,
+            partnerId,
+            customerId,
+            $"T-{Guid.NewGuid():N}"[..20] + Interlocked.Increment(ref _nextObligation),
+            Money.FromDecimal(principal),
+            DateTimeOffset.UtcNow
+        );
+        db.Obligations.Add(obligation);
+        await db.SaveChangesAsync(Ct);
+        return obligation.Id;
+    }
+
+    protected async Task<Obligation> ReadObligationAsync(int id)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        return await db.Obligations.AsNoTracking().SingleAsync(o => o.Id == id, Ct);
+    }
+
+    protected static async Task<HttpResponseMessage> PostPaymentAsync(
+        HttpClient client,
+        int obligationId,
+        decimal amount,
+        string currency = "USD"
+    ) =>
+        await client.PostAsJsonAsync(
+            "/api/payments",
+            new
+            {
+                obligationId,
+                amount,
+                currency,
+            },
+            Ct
+        );
+
+    protected async Task<PaymentDetails> CreatePaymentAsync(int obligationId, decimal amount)
+    {
+        using var client = ClientFor();
+        using var response = await PostPaymentAsync(client, obligationId, amount);
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
+    }
+
+    protected async Task<HttpResponseMessage> SendWebhookAsync(
+        Guid paymentId,
+        string status,
+        string? declineReason = null
+    )
+    {
+        using var client = Factory.CreateClient();
+        return await client.PostAsJsonAsync(
+            "/api/webhooks/provider",
+            new
+            {
+                providerPaymentId = FakePaymentProvider.ProviderIdFor(paymentId),
+                merchantReference = paymentId,
+                status,
+                declineReason,
+            },
+            Ct
+        );
+    }
+
+    protected static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)
+    {
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        return document.RootElement.TryGetProperty("code", out var code) ? code.GetString() : null;
+    }
+}
