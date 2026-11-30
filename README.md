@@ -10,4 +10,4 @@
 
 ## Стек
 
-ASP.NET Core (.NET 10), EF Core, SQL Server, Hangfire, SignalR · React, TypeScript, TanStack Query · xUnit, Testcontainers, Playwright, k6 · GitHub Actions.
+ASP.NET Core (.NET 11), EF Core, SQL Server, Hangfire, SignalR · React, TypeScript, TanStack Query · xUnit, Testcontainers, Playwright, k6 · GitHub Actions.

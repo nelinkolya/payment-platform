@@ -12,7 +12,7 @@
 
 | Компонент | Технологія |
 |---|---|
-| Backend | ASP.NET Core, .NET 10 |
+| Backend | ASP.NET Core, .NET 11 |
 | Frontend | React, TypeScript, Vite |
 | Server state | TanStack Query |
 | Client state | React hooks, Zustand за потреби |
@@ -356,7 +356,7 @@ Timeout не означає Failed: провайдер міг провести �
 Наскрізний спосіб роботи, а не окрема фаза.
 
 - [ ] Planning перед реалізацією, невеликі кроки, одна задача — один PR.
-- [ ] Незалежний review іншою моделлю (Claude Code / Codex).
+- [ ] Незалежний review двома провайдерами: субагент `code-reviewer` робить власний review (Claude) і запускає `codex exec` (OpenAI Codex), після чого зводить і перевіряє знахідки обох.
 - [ ] Дешевші sub-agents для обмежених завдань.
 - [ ] Hooks для автоматичних перевірок (налаштувати у фазі 0).
 - [ ] ADR для архітектурних рішень.
