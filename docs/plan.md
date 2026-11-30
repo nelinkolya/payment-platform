@@ -1,0 +1,386 @@
+# Payment Management System — план навчального проєкту
+
+## 1. Мета
+
+Створити наближену до production систему управління платежами та погашенням заборгованості з незалежним mock payment provider. Навмисно відтворювати проблемні сценарії, досліджувати їх, порівнювати рішення та захищати результат regression-тестами.
+
+Критичні пріоритети за фідбеком співбесіди: frontend state management, постійні concurrency regression tests у CI та формальний idempotency contract.
+
+**Обмеження:** проєкт працює лише локально, без деплою. GitHub використовується для коду, PR та CI (GitHub Actions — лише build і тести, без CD).
+
+## 2. Технологічний стек
+
+| Компонент | Технологія |
+|---|---|
+| Backend | ASP.NET Core, .NET 10 |
+| Frontend | React, TypeScript, Vite |
+| Server state | TanStack Query |
+| Client state | React hooks, Zustand за потреби |
+| Forms | React Hook Form |
+| Database | Microsoft SQL Server |
+| ORM | EF Core, SQL Server provider |
+| Resilience | Polly (через `Microsoft.Extensions.Http.Resilience`) |
+| Background jobs | Hangfire, SQL Server storage |
+| Real-time updates | SignalR |
+| Mock Payment Provider | Окремий ASP.NET Core Web API |
+| Integration tests | xUnit, Testcontainers.MsSql |
+| UI tests | Playwright |
+| Load testing | k6 |
+| Observability | OpenTelemetry (локально — Aspire Dashboard або Jaeger у Docker) |
+| Local infrastructure | Docker Compose |
+| CI | GitHub Actions |
+
+## 3. Архітектура
+
+Основний застосунок — Modular Monolith, mock provider — окремий сервіс із власною базою даних. Локально використовується один SQL Server container з окремими базами для застосунку, провайдера та Hangfire; сервіси не звертаються до чужих таблиць напряму.
+
+```mermaid
+flowchart TD
+    UI[React Dashboard] -->|REST API| API[Payment Management API]
+    API -->|SignalR| UI
+    API --> DB[(SQL Server: Payments)]
+    API --> JOB[Hangfire Worker]
+    JOB --> HDB[(SQL Server: Hangfire)]
+    JOB -->|HTTP| PROVIDER[Mock Payment Provider]
+    PROVIDER -->|Webhook| API
+    PROVIDER --> PDB[(SQL Server: Provider)]
+```
+
+Структура репозиторію:
+
+```text
+payment-platform/
+├── src/
+│   ├── Payment.Api/
+│   ├── Payment.Application/
+│   ├── Payment.Domain/
+│   ├── Payment.Infrastructure/
+│   ├── MockPaymentProvider/
+│   └── Payment.Web/
+├── tests/
+│   ├── UnitTests/
+│   ├── IntegrationTests/
+│   ├── ConcurrencyTests/
+│   ├── EndToEndTests/
+│   └── LoadTests/
+├── docs/
+│   ├── plan.md
+│   ├── spec.md
+│   ├── adr/
+│   ├── scenarios/
+│   └── api-contracts/
+├── .claude/
+├── .github/workflows/
+├── CLAUDE.md
+├── AGENTS.md
+└── docker-compose.yml
+```
+
+## 4. Бізнес-функціональність
+
+| Entity | Призначення |
+|---|---|
+| Partner | Сторона, від імені якої надходять запити (scope для idempotency) |
+| Operator | Користувач dashboard (симульована ідентифікація) |
+| Customer | Клієнт |
+| Obligation | Фінансове зобов'язання |
+| Payment | Платіж |
+| PaymentAttempt | Спроба проведення платежу |
+| Mandate | Дозвіл на автоматичне списання |
+| PaymentSchedule | Графік платежів |
+| LedgerEntry | Незмінний запис фінансової операції |
+| IdempotencyRecord | Реєстрація ідемпотентного запиту |
+| OutboxMessage | Надійна доставка подій |
+| InboxMessage / WebhookEvent | Отримана подія провайдера |
+| BankHoliday | Неробочий день |
+
+Користувач може створювати зобов'язання, здійснювати часткові та повні платежі, достроково погашати заборгованість, налаштовувати автоматичні списання та спостерігати за статусами в реальному часі.
+
+Питання, які треба закрити в специфікації до кодування:
+
+- Модель грошей: `decimal(19,4)` чи мінорні одиниці (`long`), правила округлення, одна валюта (UAH) чи кілька.
+- Формули балансу `Obligation`: `Outstanding`, `Reserved`, `Available = Outstanding − Reserved`; що відбувається з резервом при success / fail / unknown.
+- Partner та Operator: як симулюється ідентифікація (наприклад, header `X-Partner-Id`, `X-Operator-Id`).
+
+## 5. Принципи роботи
+
+- **Вертикальні зрізи:** спочатку тонкий наскрізний сценарій, далі кожна фаза його поглиблює.
+- **Frontend паралельно з backend** з першої фази, а не в кінці.
+- **CI з першого дня.** Кожен виправлений bug одразу отримує regression test у PR pipeline.
+- **Mock provider росте разом із потребами:** сценарій симуляції додається тоді, коли з'являється код, що його обробляє.
+- **Кожна задача — через PR** (навіть соло): planning → реалізація → review іншою моделлю → merge.
+
+Цикл для кожної технічної проблеми:
+
+1. **Implement** — реалізувати найпростіше рішення.
+2. **Reproduce** — відтворити проблему тестом.
+3. **Investigate** — дослідити SQL, логи, потоки, HTTP-запити.
+4. **Fix** — реалізувати альтернативні рішення.
+5. **Verify** — порівняти коректність і продуктивність.
+6. **Protect** — додати regression test у CI.
+7. **Explain** — самостійно пояснити рішення англійською, як на співбесіді (нотатка в `docs/scenarios/`).
+
+## 6. Фази
+
+### Фаза 0. Специфікація та скелет
+
+- [ ] GitHub repository, `.gitignore`, `README.md`, `CLAUDE.md`, `AGENTS.md`.
+- [ ] `docs/spec.md`: бізнес-правила, модель грошей, формули балансу, Partner/Operator, критерії приймання.
+- [ ] Перші ADR: modular monolith, модель резервування, формат грошей.
+- [ ] .NET solution зі структурою проєктів, `Directory.Build.props`, central package management.
+- [ ] `docker-compose.yml`: SQL Server (3 бази), OpenTelemetry dashboard.
+- [ ] Vite + React + TypeScript застосунок у `src/Payment.Web`.
+- [ ] GitHub Actions: build backend і frontend, unit tests, один integration test на Testcontainers.MsSql.
+- [ ] Claude Code hooks: format / build / тести після змін.
+
+### Фаза 1. Тонкий вертикальний зріз
+
+- [ ] Backend: Customer, Obligation, Payment; `POST /api/payments` — навмисно наївно (Read → Modify → SaveChanges).
+- [ ] Mock provider: `POST /payments`, `GET /payments/{id}`, success / decline, webhook до API.
+- [ ] React: список платежів (TanStack Query), діалог створення (React Hook Form), фільтри та пагінація в URL search params.
+- [ ] Перший E2E: створити платіж в UI → провайдер → webhook → статус в UI.
+- [ ] Playwright smoke test у CI.
+
+### Фаза 2. Concurrency та цілісність даних
+
+Аналог задачі з доступними місцями: доступний для погашення залишок не може бути від'ємним. При залишку 1000 грн та п'яти одночасних запитах по 300 грн мають бути прийняті лише три, залишок — 100 грн.
+
+Відтворити lost update тестом із контрольованим одночасним стартом (`Barrier` / `TaskCompletionSource`, окремі DbContext та HTTP requests), потім послідовно порівняти:
+
+| Підхід | Що досліджуємо |
+|---|---|
+| Read → Modify → SaveChanges | Lost update, race condition |
+| CHECK constraint | Інваріанти на рівні БД |
+| Optimistic concurrency | SQL Server `rowversion`, конфлікти |
+| Atomic SQL UPDATE | Умовна атомарна зміна залишку |
+| Pessimistic locking | `UPDLOCK`, за потреби `HOLDLOCK` |
+| Serializable transaction | Ізоляція, блокування, deadlocks та повтор транзакцій |
+| SemaphoreSlim | Обмеження process-local синхронізації при кількох інстансах |
+
+```sql
+UPDATE dbo.Obligations
+SET AvailableAmount = AvailableAmount - @Amount
+WHERE Id = @Id AND AvailableAmount >= @Amount;
+```
+
+- [ ] Перевіряти кількість змінених рядків; `CHECK (AvailableAmount >= 0)`; валідація позитивної суми.
+- [ ] Резервування і створення платежу — в одній локальній транзакції до виклику провайдера; не тримати транзакцію під час HTTP-виклику.
+- [ ] Звільняти резерв лише після підтвердженої невдачі; успішний платіж фіналізує резерв.
+- [ ] Дослідити, чому CHECK constraint не усуває lost update та подвійне списання.
+- [ ] Порівняти READ COMMITTED, READ COMMITTED SNAPSHOT, SNAPSHOT, SERIALIZABLE; поведінка при deadlock (error 1205).
+- [ ] Порівняльна таблиця підходів (коректність, latency, deadlocks) у `docs/scenarios/`.
+- [ ] Regression test (10 конкурентних запитів) — у PR pipeline в тому ж PR, що виправляє bug.
+
+Паралельно frontend:
+
+- [ ] Query keys, stale data, invalidation після mutation, обробка помилок.
+- [ ] Таблиця ownership для кожного state (див. фазу 5).
+
+### Фаза 3. Idempotency contract
+
+Спочатку документ `docs/api-contracts/idempotency.md`, потім код.
+
+```http
+POST /api/payments
+Idempotency-Key: 52c7c813-72ae-4f8a-a0ee-51ce33099821
+Content-Type: application/json
+
+{
+  "obligationId": 123,
+  "amount": 300,
+  "currency": "UAH"
+}
+```
+
+| Сценарій | Очікувана поведінка |
+|---|---|
+| Новий ключ | Створення одного платежу |
+| Повторний ключ, той самий payload, операція завершена | Повернення збереженого результату |
+| Повторний ключ, інший payload | 409 Conflict |
+| Два одночасні однакові запити | Лише один платіж |
+| Повтор під час обробки | 202 Accepted із посиланням на статус |
+| Timeout після списання | Перевірка статусу або безпечний повтор із тим самим ключем |
+| Падіння після відповіді провайдера | Відновлення стану платежу |
+
+- [ ] Unique composite index: `PartnerId + Operation + IdempotencyKey`.
+- [ ] Request hash для перевірки семантично однакового payload.
+- [ ] Формат, максимальна довжина, case sensitivity, scope та строк зберігання ключа.
+- [ ] HTTP status, body та headers для replay.
+- [ ] Атомарна реєстрація ключа, платежу, резерву та outbox-повідомлення.
+- [ ] Обробка duplicate-key errors 2601/2627, після rollback — читання існуючого запису.
+- [ ] Відновлення незавершених операцій, стабільний ключ для провайдера.
+- [ ] Поведінка при відсутньому ключі та після закінчення строку зберігання.
+- [ ] Дослідити, чому `AnyAsync()` перед `Insert` недостатньо.
+- [ ] Тести: паралельні однакові запити, інший payload → 409, replay — у PR pipeline.
+
+Паралельно frontend:
+
+- [ ] Ключ генерується один раз на відкриття форми, а не на кожну mutation.
+- [ ] Повторне надсилання після мережевої помилки з тим самим ключем.
+
+### Фаза 4. Payment processing та distributed systems
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> Reserved
+    Reserved --> Processing
+    Processing --> Succeeded
+    Processing --> Failed
+    Processing --> Unknown
+    Unknown --> Reconciliation
+    Reconciliation --> Succeeded
+    Reconciliation --> Failed
+    Reconciliation --> Unknown
+```
+
+Timeout не означає Failed: провайдер міг провести платіж, але відповідь втрачена.
+
+Розширення mock provider:
+
+- [ ] Затримка відповіді, HTTP 429, 500, 502, 503.
+- [ ] Timeout до проведення платежу та після успішного списання.
+- [ ] Повторні та out-of-order webhooks.
+- [ ] Асинхронне підтвердження платежу.
+- [ ] Idempotency key та пошук платежу за стабільним ідентифікатором.
+- [ ] `POST /payments/{id}/refund`.
+- [ ] `PUT /simulation/settings` + UI для керування симуляціями.
+
+Застосунок:
+
+- [ ] HttpClientFactory.
+- [ ] Retry з exponential backoff, jitter, Retry-After та стабільним ключем; бізнес-відмови не повторювати.
+- [ ] Circuit breaker.
+- [ ] Transactional Outbox та Inbox для webhooks.
+- [ ] Reconciliation job (Hangfire).
+- [ ] Duplicate та out-of-order events; допустимі переходи статусів.
+- [ ] Correlation ID між API, Hangfire та provider (OpenTelemetry).
+- [ ] Immutable ledger та компенсаційні операції.
+- [ ] Ідемпотентна фіналізація платежу і ledger entries.
+- [ ] Тести duplicate webhook та provider timeout — у PR pipeline.
+
+Ключовий сценарій: провайдер списав гроші, але сервіс упав до збереження результату. Після відновлення — одне фактичне списання і один фінансовий запис.
+
+### Фаза 5. React Dashboard: state, cancellation, великі списки
+
+Основний екран: статистика Collected / Pending / Failed, пошук, фільтр статусів, таблиця платежів, пагінація, діалог створення платежу, live updates. Додаткові екрани: деталі платежу, графік, mandates, налаштування симуляції.
+
+#### 5.1 State management
+
+| State | Де зберігати |
+|---|---|
+| Payments list / details | TanStack Query cache |
+| Search input | Local component state |
+| Applied filters / pagination | URL search params |
+| Dialog open/close | Local component state |
+| Payment form | React Hook Form |
+| Global UI preferences | Zustand за потреби |
+| Payment mutation status | TanStack Query |
+
+Не дублювати server state у глобальному client store. Вміти пояснити query keys, stale data, invalidation, mutation та ownership кожного state.
+
+#### 5.2 Debounce та cancellation
+
+- [ ] Пошук за клієнтом або номером транзакції з debounce 300 ms.
+- [ ] `AbortController`, `AbortSignal`, TanStack Query cancellation.
+- [ ] `CancellationToken` від ASP.NET Core до EF Core.
+- [ ] Race condition між HTTP-відповідями та unmount компонента.
+- [ ] Показати, що скасування HTTP-запиту на створення платежу не скасовує сам платіж.
+
+#### 5.3 Великі списки
+
+Згенерувати 100 000–1 000 000 записів.
+
+| Підхід | Що досліджуємо |
+|---|---|
+| Звичайний render | Кількість DOM elements |
+| Server-side pagination | Обсяг даних; OFFSET/FETCH |
+| Cursor-based pagination | Keyset pagination та індекси |
+| Infinite scrolling | UX та завантаження |
+| TanStack Virtual | Віртуалізація DOM |
+| React.memo | Зайві повторні рендери |
+
+Вимірювати час SQL-запитів, execution plans, обсяг відповідей, DOM elements, рендери та responsiveness (React DevTools Profiler, Chrome Performance). Keyset pagination — зі стабільним сортуванням і унікальним tie-breaker. Результати «до / після» — у `docs/scenarios/`.
+
+### Фаза 6. Optimistic concurrency та SignalR
+
+Відкрити застосунок у двох браузерах під різними операторами.
+
+- [ ] Два оператори одночасно редагують графік.
+- [ ] Один скасовує платіж, інший підтверджує його.
+- [ ] Webhook змінює статус під час редагування.
+- [ ] SignalR від'єднується під час обробки.
+- [ ] Після reconnect клієнт отримує актуальний стан через refetch.
+
+Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
+
+- [ ] Playwright-тест із двома browser contexts.
+
+### Фаза 7. Mandates та Scheduled Payments
+
+- [ ] Mock provider: `POST /mandates`, `POST /mandates/{id}/revoke`.
+- [ ] Створення та відкликання mandate у застосунку.
+- [ ] Планування платежів з урахуванням вихідних та свят.
+- [ ] Partial payments, early repayment, faster payments (окремий маршрут у симуляції).
+- [ ] Перерахунок графіка після дострокового платежу.
+- [ ] Конкуренція ручного й автоматичного платежу (перевикористати механізми фаз 2–3).
+- [ ] Повторний запуск Hangfire job після падіння сервісу.
+- [ ] Стабільний ключ для кожного запланованого списання.
+
+Використовувати `TimeProvider` і контрольований календар для тестування. Визначити timezone та правило перенесення платежу на робочий день.
+
+### Фаза 8. Extended pipeline та завершення
+
+| Тест | PR pipeline | Extended pipeline (nightly / manual) |
+|---|---|---|
+| Unit tests | Так | Так |
+| Integration tests | Так | Так |
+| Concurrency — 10 запитів | Так | Так |
+| Concurrency — 1000 запитів | — | Так |
+| Parallel idempotency | Так | Так |
+| Duplicate webhook | Так | Так |
+| Provider timeout | Так | Так |
+| Crash recovery | — | Так |
+| Playwright E2E | Так | Так |
+| k6 load testing | — | Так |
+
+- [ ] Extended workflow (`schedule` + `workflow_dispatch`).
+- [ ] Crash recovery тест (зупинка процесу / контейнера посеред обробки).
+- [ ] k6 сценарії.
+- [ ] Підсумкові ADR, README з «історіями для співбесіди»: проблема → як відтворив → варіанти → вибір → тест.
+
+Критичні інтеграційні тести — зі справжнім SQL Server через Testcontainers.MsSql, а не EF InMemory. Перевіряти HTTP responses, кінцевий стан БД, ledger entries та фактичні списання у provider. Не покладатися на випадкові затримки для відтворення race condition.
+
+## 7. AI development workflow
+
+Наскрізний спосіб роботи, а не окрема фаза.
+
+- [ ] Planning перед реалізацією, невеликі кроки, одна задача — один PR.
+- [ ] Незалежний review іншою моделлю (Claude Code / Codex).
+- [ ] Дешевші sub-agents для обмежених завдань.
+- [ ] Hooks для автоматичних перевірок (налаштувати у фазі 0).
+- [ ] ADR для архітектурних рішень.
+- [ ] Самостійна перевірка результатів AI та пояснення коду.
+
+## 8. Відповідність фідбеку інтерв'юера
+
+| Feedback | Фаза | Пріоритет |
+|---|---|---|
+| Front-end state | 1–5 (паралельно з backend) | Критичний |
+| Keeping regression test | 0 (CI) і далі в кожній фазі | Критичний |
+| Idempotency contract | 3 | Критичний |
+| Concurrency fix | 2 | Високий |
+| Idempotency | 3 | Високий |
+| Payment flow | 4, 7 | Середній |
+| Conflict and live updates | 6 | Середній |
+| AI workflow | Наскрізно | Середній |
+
+Розподіл навчального часу: React та frontend architecture — 40%; concurrency та idempotency — 25%; testing та CI — 20%; payment flows та інфраструктура — 15%.
+
+## 9. Поза scope
+
+Деплой і хмарні середовища (Azure, Kubernetes), Kafka, повноцінна авторизація, складна мікросервісна архітектура. Ідентифікація партнерів і операторів симулюється через headers і не вважається production security.
+
+## 10. Наступний крок
+
+Фаза 0: створити репозиторій і скелет, написати `docs/spec.md` із закритими питаннями з розділу 4.
