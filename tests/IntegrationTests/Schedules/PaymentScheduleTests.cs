@@ -311,5 +311,10 @@ public sealed class PaymentScheduleTests(SqlServerFixture sqlServer) : ApiTestBa
         Assert.Equal(110, holidays.Count); // 11 a year, 2026–2035
         Assert.Contains(holidays, h => h.Date == new DateOnly(2027, 7, 5) && h.Name == "Independence Day");
         Assert.DoesNotContain(holidays, h => h.Date == new DateOnly(2027, 12, 24)); // Christmas on a Saturday
+        // Every seeded year has the eleven federal holidays by name, so each is a known year.
+        var calendar = Payment.Domain.Calendar.BusinessCalendar.FromHolidays(
+            holidays.Select(h => (h.Date, h.Name)).ToList()
+        );
+        Assert.All(Enumerable.Range(2026, 10), year => Assert.True(calendar.Covers(new DateOnly(year, 6, 1))));
     }
 }

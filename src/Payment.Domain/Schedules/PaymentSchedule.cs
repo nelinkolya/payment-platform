@@ -148,12 +148,14 @@ public sealed class PaymentSchedule
             );
         }
 
+        // Compared as "room left" so that a huge amount cannot overflow the sum (it would surface as a 500).
         var others = PlannedAmount - instalment.Amount;
-        if (others + amount > outstanding)
+        var room = outstanding - others;
+        if (amount > room)
         {
             throw new DomainException(
                 "schedule_exceeds_outstanding",
-                $"The planned instalments would add up to {others + amount}, more than the {outstanding} outstanding."
+                $"At most {room} fits: the other planned instalments already add up to {others} of {outstanding} outstanding."
             );
         }
 

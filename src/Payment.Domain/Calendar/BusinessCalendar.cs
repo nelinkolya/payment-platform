@@ -10,8 +10,21 @@ public sealed class BusinessCalendar
     private readonly HashSet<DateOnly> _holidays;
     private readonly HashSet<int> _years;
 
-    /// <summary>The eleven federal holidays the Federal Reserve observes every year.</summary>
-    public const int FederalHolidaysPerYear = 11;
+    /// <summary>The eleven federal holidays the Federal Reserve observes every year (the seed's names).</summary>
+    public static readonly IReadOnlySet<string> FederalHolidays = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "New Year's Day",
+        "Birthday of Martin Luther King, Jr.",
+        "Washington's Birthday",
+        "Memorial Day",
+        "Juneteenth National Independence Day",
+        "Independence Day",
+        "Labor Day",
+        "Columbus Day",
+        "Veterans Day",
+        "Thanksgiving Day",
+        "Christmas Day",
+    };
 
     /// <param name="holidays">Every holiday in the table.</param>
     /// <param name="coveredYears">
@@ -27,13 +40,18 @@ public sealed class BusinessCalendar
     }
 
     /// <summary>
-    /// A calendar from the table's rows: a year is covered when it has at least the eleven federal holidays.
+    /// A calendar from the table's rows. A year is covered when each of the eleven federal holidays is there by
+    /// name, not when it merely has eleven rows: ten holidays and a one-off closure would otherwise pass, and the
+    /// missing holiday would be treated as a working day.
     /// </summary>
-    public static BusinessCalendar FromHolidays(IReadOnlyCollection<DateOnly> holidays)
+    public static BusinessCalendar FromHolidays(IReadOnlyCollection<(DateOnly Date, string Name)> holidays)
     {
         ArgumentNullException.ThrowIfNull(holidays);
-        var covered = holidays.GroupBy(d => d.Year).Where(g => g.Count() >= FederalHolidaysPerYear).Select(g => g.Key);
-        return new BusinessCalendar(holidays, covered);
+        var covered = holidays
+            .GroupBy(h => h.Date.Year)
+            .Where(year => FederalHolidays.IsSubsetOf(year.Select(h => h.Name)))
+            .Select(year => year.Key);
+        return new BusinessCalendar(holidays.Select(h => h.Date), covered);
     }
 
     public bool Covers(DateOnly date) => _years.Contains(date.Year);

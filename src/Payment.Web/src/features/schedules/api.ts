@@ -72,10 +72,17 @@ function useScheduleCache() {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
   return {
-    store: (schedule: Schedule) => {
-      if (partner) {
-        queryClient.setQueryData(scheduleKeys.detail(partner, schedule.obligationId), schedule)
-      }
+    /**
+     * Shows the mutation's answer at once, then asks the server again: a fetch already in flight must not
+     * overwrite it with an older schedule (cancelled first), and the answer itself may be old (an idempotent
+     * replay of the create returns the body stored when the key was first used, before any trimming since).
+     */
+    store: async (schedule: Schedule) => {
+      if (!partner) return
+      const queryKey = scheduleKeys.detail(partner, schedule.obligationId)
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, schedule)
+      void queryClient.invalidateQueries({ queryKey })
     },
     /**
      * A 409 means the schedule on screen is out of date (another operator created it, an early repayment

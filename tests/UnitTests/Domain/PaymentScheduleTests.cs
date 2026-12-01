@@ -301,6 +301,27 @@ public sealed class PaymentScheduleTests
         Assert.Equal("instalment_not_planned", error.Code);
     }
 
+    [Fact]
+    public void A_huge_amount_is_refused_as_too_much_not_an_overflow()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+
+        var error = Assert.Throws<DomainException>(() =>
+            schedule.ChangeInstalment(
+                schedule.Instalments[0].Id,
+                new DateOnly(2027, 1, 15),
+                Usd(Money.MaxAbsoluteAmount),
+                Usd(1000m),
+                Today,
+                Calendar,
+                Alice,
+                Now
+            )
+        );
+
+        Assert.Equal("schedule_exceeds_outstanding", error.Code);
+    }
+
     private static void Settle(Obligation obligation, decimal amount)
     {
         var payment = CustomerPayment.Create(obligation, Alice, Usd(amount), Now);

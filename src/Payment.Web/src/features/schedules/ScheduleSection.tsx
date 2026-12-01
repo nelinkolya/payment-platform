@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatDate, formatMoney } from '../../format'
-import { useCancelInstalment, useSchedule, type Instalment } from './api'
+import { useCancelInstalment, useSchedule } from './api'
 import { CreateScheduleForm } from './CreateScheduleForm'
 import { EditInstalmentDialog } from './EditInstalmentDialog'
 
@@ -8,8 +8,9 @@ import { EditInstalmentDialog } from './EditInstalmentDialog'
 export function ScheduleSection({ obligationId }: { obligationId: number }) {
   const schedule = useSchedule(obligationId)
   const cancel = useCancelInstalment()
-  // Which instalment the edit dialog is open for: local UI state.
-  const [editing, setEditing] = useState<Instalment | null>(null)
+  // Which instalment the edit dialog is open for: only its id (UI state). The instalment itself is read from
+  // the query cache, so a refresh (e.g. after a 409) reaches the open dialog too.
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   if (schedule.isPending) return <p className="muted">Loading schedule…</p>
   if (schedule.isError)
@@ -21,6 +22,8 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
   if (schedule.data === null) return <CreateScheduleForm obligationId={obligationId} />
 
   const s = schedule.data
+  // Gone or no longer editable (trimmed by an early repayment, cancelled elsewhere): the dialog closes.
+  const editing = s.instalments.find((i) => i.id === editingId && i.status === 'Planned') ?? null
   return (
     <>
       <dl className="stats" aria-label="Schedule totals">
@@ -74,7 +77,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
               <td className="row-actions">
                 {i.status === 'Planned' && (
                   <>
-                    <button type="button" onClick={() => setEditing(i)}>
+                    <button type="button" onClick={() => setEditingId(i.id)}>
                       Edit
                     </button>
                     <button
@@ -96,7 +99,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
         <EditInstalmentDialog
           obligationId={obligationId}
           instalment={editing}
-          onClose={() => setEditing(null)}
+          onClose={() => setEditingId(null)}
         />
       )}
     </>

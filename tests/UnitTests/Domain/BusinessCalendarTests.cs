@@ -52,28 +52,47 @@ public sealed class BusinessCalendarTests
         Assert.Equal("calendar_not_available", error.Code);
     }
 
+    private static readonly (DateOnly, string)[] Federal2027 =
+    [
+        (new(2027, 1, 1), "New Year's Day"),
+        (new(2027, 1, 18), "Birthday of Martin Luther King, Jr."),
+        (new(2027, 2, 15), "Washington's Birthday"),
+        (new(2027, 5, 31), "Memorial Day"),
+        (new(2027, 6, 19), "Juneteenth National Independence Day"),
+        (new(2027, 7, 5), "Independence Day"),
+        (new(2027, 9, 6), "Labor Day"),
+        (new(2027, 10, 11), "Columbus Day"),
+        (new(2027, 11, 11), "Veterans Day"),
+        (new(2027, 11, 25), "Thanksgiving Day"),
+        (new(2027, 12, 25), "Christmas Day"),
+    ];
+
     [Fact]
-    public void A_year_counts_as_known_only_with_all_eleven_federal_holidays()
+    public void A_year_with_all_eleven_federal_holidays_is_known()
     {
-        DateOnly[] full2027 =
-        [
-            new(2027, 1, 1),
-            new(2027, 1, 18),
-            new(2027, 2, 15),
-            new(2027, 5, 31),
-            new(2027, 6, 19),
-            new(2027, 7, 5),
-            new(2027, 9, 6),
-            new(2027, 10, 11),
-            new(2027, 11, 11),
-            new(2027, 11, 25),
-            new(2027, 12, 25),
-        ];
-        // A one-off closure added for 2028 must not make the rest of 2028 look known.
-        var calendar = BusinessCalendar.FromHolidays([.. full2027, new DateOnly(2028, 3, 1)]);
+        var calendar = BusinessCalendar.FromHolidays(Federal2027);
 
         Assert.True(calendar.Covers(new DateOnly(2027, 3, 1)));
+    }
+
+    [Fact]
+    public void A_one_off_closure_does_not_make_a_year_known()
+    {
+        var calendar = BusinessCalendar.FromHolidays([.. Federal2027, (new DateOnly(2028, 3, 1), "Day of mourning")]);
+
         Assert.False(calendar.Covers(new DateOnly(2028, 5, 1)));
+    }
+
+    [Fact]
+    public void Ten_federal_holidays_and_a_closure_are_not_a_known_year()
+    {
+        // Eleven rows, but Juneteenth is missing: it would otherwise be scheduled as a working day.
+        var calendar = BusinessCalendar.FromHolidays([
+            .. Federal2027.Where(h => h.Item2 != "Juneteenth National Independence Day"),
+            (new DateOnly(2027, 3, 1), "Day of mourning"),
+        ]);
+
+        Assert.False(calendar.Covers(new DateOnly(2027, 6, 21)));
     }
 
     [Fact]

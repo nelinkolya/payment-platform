@@ -112,8 +112,12 @@ internal static class BusinessCalendarLoading
     public static async Task<BusinessCalendar> LoadCalendarAsync(
         this PaymentsDbContext db,
         CancellationToken cancellationToken
-    ) =>
-        BusinessCalendar.FromHolidays(
-            await db.BankHolidays.AsNoTracking().Select(h => h.Date).ToListAsync(cancellationToken)
-        );
+    )
+    {
+        var rows = await db
+            .BankHolidays.AsNoTracking()
+            .Select(h => new { h.Date, h.Name })
+            .ToListAsync(cancellationToken);
+        return BusinessCalendar.FromHolidays(rows.Select(r => (r.Date, r.Name)).ToList());
+    }
 }

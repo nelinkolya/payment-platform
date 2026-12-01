@@ -42,12 +42,22 @@ function makeSchedule(instalments: Instalment[], overrides: Partial<Schedule> = 
 
 const fourOf250 = () => [1, 2, 3, 4].map((n) => instalment(n))
 
+/** The server's current schedule: GET answers it, mutation handlers in the tests replace it. */
+const state: { schedule: Schedule | null } = { schedule: null }
+
+/** Mutations answer with the new schedule and the UI then asks again: the server must remember it. */
+function answer(schedule: Schedule, init?: ResponseInit) {
+  state.schedule = schedule
+  return HttpResponse.json(schedule, init)
+}
+
 function renderPage(schedule: Schedule | null) {
+  state.schedule = schedule
   server.use(
     http.get('/api/obligations/1', () => HttpResponse.json(obligation)),
     http.get('/api/obligations/1/schedule', () =>
-      schedule
-        ? HttpResponse.json(schedule)
+      state.schedule
+        ? HttpResponse.json(state.schedule)
         : HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
     ),
   )
@@ -75,7 +85,7 @@ describe('Obligation page: payment schedule', () => {
     server.use(
       http.post('/api/obligations/1/schedule', async ({ request }) => {
         requests.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
-        return HttpResponse.json(
+        return answer(
           makeSchedule([
             instalment(1),
             instalment(2, { nominalDate: '2027-02-15', dueDate: '2027-02-16' }),
@@ -108,7 +118,7 @@ describe('Obligation page: payment schedule', () => {
       http.post('/api/obligations/1/schedule', ({ request }) => {
         keys.push(request.headers.get('Idempotency-Key'))
         if (fail) return HttpResponse.json({ status: 503 }, { status: 503 })
-        return HttpResponse.json(makeSchedule(fourOf250()), { status: 201 })
+        return answer(makeSchedule(fourOf250()), { status: 201 })
       }),
     )
     const user = renderPage(null)
@@ -154,7 +164,7 @@ describe('Obligation page: payment schedule', () => {
             { status: 400, code: 'not_a_business_day', detail: '2027-02-20 is a weekend.' },
             { status: 400 },
           )
-        return HttpResponse.json(
+        return answer(
           makeSchedule([
             instalment(1),
             instalment(2, {
@@ -195,7 +205,7 @@ describe('Obligation page: payment schedule', () => {
   it('cancels an instalment; a cancelled one has no actions', async () => {
     server.use(
       http.post('/api/obligations/1/schedule/instalments/inst-1/cancel', () =>
-        HttpResponse.json(
+        answer(
           makeSchedule([
             instalment(1, { status: 'Cancelled', updatedBy: 'alice' }),
             ...fourOf250().slice(1),
@@ -266,5 +276,59 @@ describe('earliestDueDate', () => {
     // 04:30 UTC on 1 Dec is still 30 Nov in New York: the earliest due date is 1 Dec.
     expect(earliestDueDate(new Date('2026-12-01T04:30:00Z'))).toBe('2026-12-01')
     expect(earliestDueDate(new Date('2026-12-31T20:00:00Z'))).toBe('2027-01-01')
+  })
+})
+
+describe('Obligation page: edge cases', () => {
+  it('says a non-numeric id does not exist instead of loading forever', async () => {
+    renderInApp(
+      <Routes>
+        <Route path="/obligations/:id" element={<ObligationPage />} />
+      </Routes>,
+      { url: '/obligations/abc' },
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This obligation does not exist.')
+  })
+
+  it('closes the edit dialog when a refresh shows the instalment is no longer planned', async () => {
+    let reads = 0
+    server.use(
+      http.get('/api/obligations/1', () => HttpResponse.json(obligation)),
+      http.get('/api/obligations/1/schedule', () => {
+        reads++
+        return HttpResponse.json(
+          reads === 1
+            ? makeSchedule(fourOf250())
+            : makeSchedule([
+                instalment(1),
+                instalment(2, { status: 'Removed' }),
+                instalment(3),
+                instalment(4),
+              ]),
+        )
+      }),
+      http.put('/api/obligations/1/schedule/instalments/inst-2', () =>
+        HttpResponse.json(
+          { status: 409, code: 'instalment_not_planned', detail: 'Instalment 2 is Removed.' },
+          { status: 409 },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    renderInApp(
+      <Routes>
+        <Route path="/obligations/:id" element={<ObligationPage />} />
+      </Routes>,
+      { url: '/obligations/1' },
+    )
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
