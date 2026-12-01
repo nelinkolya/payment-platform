@@ -16,7 +16,8 @@ public static class DependencyInjection
     {
         services.Configure<IdempotencyOptions>(configuration.GetSection(IdempotencyOptions.SectionName));
         services.Configure<OutboxOptions>(configuration.GetSection(OutboxOptions.SectionName));
-        services.AddScoped<PaymentSubmission>();
+        services.AddScoped<OutboxDispatcher>();
+        services.AddScoped<IdempotencyStore>();
         services.Configure<ReconciliationOptions>(configuration.GetSection(ReconciliationOptions.SectionName));
         services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));
         services.Configure<SearchOptions>(configuration.GetSection(SearchOptions.SectionName));

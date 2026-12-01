@@ -12,6 +12,5 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Payment.Application\Payment.Application.csproj" />
-    <ProjectReference Include="..\..\src\Payment.Infrastructure\Payment.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

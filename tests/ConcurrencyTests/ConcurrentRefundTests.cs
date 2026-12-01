@@ -3,10 +3,10 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Application.Refunds;
 using Payment.Domain.Ledger;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests;
@@ -143,7 +143,7 @@ public sealed class ConcurrentRefundTests(SqlServerFixture sqlServer) : ApiTestB
     private async Task<int> RefundCountAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Refunds.CountAsync(r => r.PaymentId == paymentId, Ct);
     }
 

@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Payment.Application.Abstractions;
 using Payment.Application.Idempotency;
+using Payment.Application.Persistence;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -32,7 +32,7 @@ public sealed record CleanupResult(
 );
 
 /// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
-public sealed class MaintenanceCleanup(IApplicationDbContext db, IOptions<CleanupOptions> options, TimeProvider time)
+public sealed class MaintenanceCleanup(PaymentsDbContext db, IOptions<CleanupOptions> options, TimeProvider time)
 {
     /// <summary>Small batches: short transactions, no lock escalation that would block the hot tables.</summary>
     private const int BatchSize = 1000;

@@ -3,7 +3,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Payment.Api\Payment.Api.csproj" />
-    <ProjectReference Include="..\..\src\Payment.Infrastructure\Payment.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Payment.Application\Payment.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3,10 +3,11 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Domain.Refunds;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests;
@@ -76,7 +77,7 @@ public sealed class ConcurrentRefundReconciliationTests(SqlServerFixture sqlServ
             occurrence: 2
         );
         var dispatch = dispatchScope
-            .ServiceProvider.GetRequiredService<PaymentSubmission>()
+            .ServiceProvider.GetRequiredService<OutboxDispatcher>()
             .DispatchAsync(messageId, Ct);
         await hold.Reached.Task.WaitAsync(Wait, Ct);
 
@@ -137,7 +138,7 @@ public sealed class ConcurrentRefundReconciliationTests(SqlServerFixture sqlServ
         Provider.RefundBehaviour = id => new ProviderSubmission.Accepted(FakePaymentProvider.ProviderRefundIdFor(id));
 
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         var messageId = await db.OutboxMessages.Where(m => m.RefundId == refund.Id).Select(m => m.Id).SingleAsync(Ct);
         return (obligationId, refund.Id, messageId);
     }
@@ -156,13 +157,13 @@ public sealed class ConcurrentRefundReconciliationTests(SqlServerFixture sqlServ
     private async Task DispatchAsync(long messageId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+        await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
     }
 
     private async Task<RefundStatus> StatusOfAsync(Guid refundId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Refunds.Where(r => r.Id == refundId).Select(r => r.Status).SingleAsync(Ct);
     }
 

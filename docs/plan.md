@@ -54,7 +54,6 @@ payment-platform/
 │   ├── Payment.Api/
 │   ├── Payment.Application/
 │   ├── Payment.Domain/
-│   ├── Payment.Infrastructure/
 │   ├── Payment.ServiceDefaults/
 │   ├── MockPaymentProvider/
 │   └── Payment.Web/

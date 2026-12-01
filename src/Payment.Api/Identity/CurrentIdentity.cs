@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 
 namespace Payment.Api.Identity;
 

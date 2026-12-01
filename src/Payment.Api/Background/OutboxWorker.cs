@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Options;
-using Payment.Application.Abstractions;
 using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 
 namespace Payment.Api.Background;
 
@@ -49,16 +49,16 @@ internal sealed partial class OutboxWorker(
         {
             await using var scope = scopes.CreateAsyncScope();
             var claim = await scope
-                .ServiceProvider.GetRequiredService<IOutboxStore>()
+                .ServiceProvider.GetRequiredService<OutboxStore>()
                 .ClaimNextDueAsync(options.Value.Lease, stoppingToken);
             if (claim is not { } claimed)
             {
                 return;
             }
 
-            // PaymentSubmission records any failure as an attempt; nothing here stops the rest of the sweep.
+            // OutboxDispatcher records any failure as an attempt; nothing here stops the rest of the sweep.
             await scope
-                .ServiceProvider.GetRequiredService<PaymentSubmission>()
+                .ServiceProvider.GetRequiredService<OutboxDispatcher>()
                 .ProcessClaimedAsync(claimed.Id, claimed.Token, stoppingToken);
         }
     }

@@ -4,9 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -286,7 +286,7 @@ public sealed class IdempotencyTests(SqlServerFixture sqlServer) : ApiTestBase(s
     private async Task<int> CountPaymentsAsync(int obligationId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.CountAsync(p => p.ObligationId == obligationId, Ct);
     }
 }

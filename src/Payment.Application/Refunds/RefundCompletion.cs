@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Persistence;
 using Payment.Domain.Refunds;
 
 namespace Payment.Application.Refunds;
@@ -11,7 +11,7 @@ namespace Payment.Application.Refunds;
 /// balance, status and ledger entry (ADR 0008). Every path that finalises a refund comes here: the provider's
 /// webhook, reconciliation (through the same inbox handler, or "not found") and an outright refusal.
 /// </summary>
-public sealed class RefundCompletion(IApplicationDbContext db, IObligationBalances balances, TimeProvider time)
+public sealed class RefundCompletion(PaymentsDbContext db, ObligationBalances balances, TimeProvider time)
 {
     /// <returns>False when the refund was already final (nothing changed).</returns>
     public async Task<bool> CompleteAsync(
@@ -60,29 +60,5 @@ public sealed class RefundCompletion(IApplicationDbContext db, IObligationBalanc
         }
 
         return result.Changed;
-    }
-}
-
-/// <summary>Conditional refund status changes that respect the allowed transitions.</summary>
-public static class RefundStatusChanges
-{
-    /// <summary>One conditional UPDATE: a concurrent outcome is never overwritten. Returns rows changed.</summary>
-    public static Task<int> MoveAsync(
-        IApplicationDbContext db,
-        Guid refundId,
-        RefundStatus to,
-        DateTimeOffset now,
-        string? providerRefundId = null
-    )
-    {
-        ArgumentNullException.ThrowIfNull(db);
-        var sources = to.AllowedSources();
-        return db
-            .Refunds.Where(r => r.Id == refundId && sources.Contains(r.Status))
-            .ExecuteUpdateAsync(s =>
-                s.SetProperty(r => r.Status, to)
-                    .SetProperty(r => r.ProviderRefundId, r => providerRefundId ?? r.ProviderRefundId)
-                    .SetProperty(r => r.UpdatedAt, now)
-            );
     }
 }

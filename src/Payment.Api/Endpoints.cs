@@ -104,41 +104,16 @@ internal static class Endpoints
             .WithTags("Refunds");
     }
 
-    private static IResult ToResult(RequestRefundOutcome outcome, HttpContext http)
-    {
-        switch (outcome)
-        {
-            case RequestRefundOutcome.Created created:
-                return TypedResults.Created(RequestRefundHandler.LocationOf(created.Refund.Id), created.Refund);
-
-            case RequestRefundOutcome.Replayed replayed:
-                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
-                if (replayed.Location is not null)
-                {
-                    http.Response.Headers.Location = replayed.Location;
-                }
-
-                return TypedResults.Content(replayed.Body, "application/json", Encoding.UTF8, replayed.StatusCode);
-
-            case RequestRefundOutcome.InProgress inProgress:
-                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
-                http.Response.Headers.RetryAfter = "1";
-                return TypedResults.Accepted(RequestRefundHandler.LocationOf(inProgress.Refund.Id), inProgress.Refund);
-
-            default:
-                throw new InvalidOperationException($"Unexpected outcome {outcome.GetType().Name}.");
-        }
-    }
-
     /// <summary>Maps the idempotent outcomes to HTTP (docs/api-contracts/idempotency.md).</summary>
-    private static IResult ToResult(CreatePaymentOutcome outcome, HttpContext http)
+    private static IResult ToResult<T>(IdempotentOutcome<T> outcome, HttpContext http)
+        where T : class
     {
         switch (outcome)
         {
-            case CreatePaymentOutcome.Created created:
-                return TypedResults.Created(CreatePaymentHandler.LocationOf(created.Payment.Id), created.Payment);
+            case IdempotentOutcome<T>.Created created:
+                return TypedResults.Created(created.Location, created.Resource);
 
-            case CreatePaymentOutcome.Replayed replayed:
+            case IdempotentOutcome<T>.Replayed replayed:
                 http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
                 if (replayed.Location is not null)
                 {
@@ -147,13 +122,10 @@ internal static class Endpoints
 
                 return TypedResults.Content(replayed.Body, "application/json", Encoding.UTF8, replayed.StatusCode);
 
-            case CreatePaymentOutcome.InProgress inProgress:
+            case IdempotentOutcome<T>.InProgress inProgress:
                 http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
                 http.Response.Headers.RetryAfter = "1";
-                return TypedResults.Accepted(
-                    CreatePaymentHandler.LocationOf(inProgress.Payment.Id),
-                    inProgress.Payment
-                );
+                return TypedResults.Accepted(inProgress.Location, inProgress.Resource);
 
             default:
                 throw new InvalidOperationException($"Unexpected outcome {outcome.GetType().Name}.");

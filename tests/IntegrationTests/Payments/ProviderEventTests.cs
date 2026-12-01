@@ -2,8 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Payment.Application.Abstractions;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Payments;
 using Payment.TestInfrastructure;
@@ -106,7 +106,7 @@ public sealed class ProviderEventTests(SqlServerFixture sqlServer) : ApiTestBase
     private async Task<List<string>> InboxOutcomesAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.InboxMessages.Where(m => m.PaymentId == paymentId).Select(m => m.Outcome).ToListAsync(Ct);
     }
 }

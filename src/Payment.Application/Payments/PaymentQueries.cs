@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Persistence;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -66,9 +67,9 @@ public sealed class SearchOptions
 }
 
 public sealed class PaymentQueries(
-    IApplicationDbContext db,
+    PaymentsDbContext db,
     ICurrentIdentity identity,
-    IPaymentStatistics statistics,
+    PaymentStatistics statistics,
     IOptions<SearchOptions> searchOptions
 )
 {
@@ -266,7 +267,7 @@ public sealed class PaymentQueries(
         ?? throw new NotFoundException($"Payment {id} was not found.");
 
     internal static async Task<PaymentDetails?> GetDetailsAsync(
-        IApplicationDbContext db,
+        PaymentsDbContext db,
         int partnerId,
         Guid id,
         CancellationToken cancellationToken
@@ -277,7 +278,7 @@ public sealed class PaymentQueries(
         return row is null ? null : Map(row);
     }
 
-    private static IQueryable<Row> Project(IApplicationDbContext db, IQueryable<CustomerPayment> payments) =>
+    private static IQueryable<Row> Project(PaymentsDbContext db, IQueryable<CustomerPayment> payments) =>
         from p in payments
         join o in db.Obligations on p.ObligationId equals o.Id
         join c in db.Customers on o.CustomerId equals c.Id

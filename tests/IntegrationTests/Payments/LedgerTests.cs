@@ -3,11 +3,11 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Ledger;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -115,7 +115,7 @@ public sealed class LedgerTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     private async Task<List<LedgerEntry>> LedgerOfAsync(int obligationId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.LedgerEntries.AsNoTracking().Where(e => e.ObligationId == obligationId).ToListAsync(Ct);
     }
 

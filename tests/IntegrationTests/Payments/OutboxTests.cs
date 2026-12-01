@@ -1,10 +1,10 @@
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -95,7 +95,7 @@ public sealed class OutboxTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         var created = (await response.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
 
         await using var scope = factory.Services.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
+        var store = scope.ServiceProvider.GetRequiredService<OutboxStore>();
         var first = await store.ClaimNextDueAsync(TimeSpan.FromMinutes(5), Ct);
         Assert.NotNull(first);
 
@@ -113,7 +113,7 @@ public sealed class OutboxTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         Assert.Equal(first.Value.Id, second?.Id);
 
         // The old owner wakes up and processes with its stale token: nothing happens to the message.
-        var submission = scope.ServiceProvider.GetRequiredService<PaymentSubmission>();
+        var submission = scope.ServiceProvider.GetRequiredService<OutboxDispatcher>();
         await submission.ProcessClaimedAsync(first.Value.Id, first.Value.Token, Ct);
         var message = (await ReadMessageAsync(factory, created.Id))!;
         Assert.Null(message.ProcessedAt);
@@ -169,7 +169,7 @@ public sealed class OutboxTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     private static async Task<CustomerPayment> ReadPaymentAsync(PaymentApiFactory factory, Guid id)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.AsNoTracking().SingleAsync(p => p.Id == id, Ct);
     }
 
@@ -179,7 +179,7 @@ public sealed class OutboxTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     )
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.OutboxMessages.AsNoTracking().SingleOrDefaultAsync(m => m.PaymentId == paymentId, Ct);
     }
 

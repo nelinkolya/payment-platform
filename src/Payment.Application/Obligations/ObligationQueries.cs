@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Persistence;
 using Payment.Domain.Obligations;
 
 namespace Payment.Application.Obligations;
@@ -20,7 +21,7 @@ public sealed record ObligationSummary(
 
 public sealed record ListObligationsQuery(ObligationStatus? Status, int? Page, int? PageSize);
 
-public sealed class ObligationQueries(IApplicationDbContext db, ICurrentIdentity identity)
+public sealed class ObligationQueries(PaymentsDbContext db, ICurrentIdentity identity)
 {
     public async Task<PagedResult<ObligationSummary>> ListAsync(
         ListObligationsQuery query,

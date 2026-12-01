@@ -6,7 +6,7 @@ namespace Payment.Domain.Obligations;
 /// <remarks>
 /// These methods define the balance rules. Changing a loaded obligation and saving it is only safe
 /// while the row is locked: a plain read → modify → SaveChanges loses concurrent updates
-/// (docs/scenarios/lost-update.md). Production code goes through <c>IObligationBalances</c>
+/// (docs/scenarios/lost-update.md). Production code goes through <c>ObligationBalances</c>
 /// (ADR 0004): an atomic conditional UPDATE for reservations, an UPDLOCK for completions.
 /// </remarks>
 public sealed class Obligation

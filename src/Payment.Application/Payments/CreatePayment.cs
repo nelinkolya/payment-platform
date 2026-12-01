@@ -1,30 +1,16 @@
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Payments;
 
 namespace Payment.Application.Payments;
 
 public sealed record CreatePaymentCommand(int ObligationId, decimal Amount, string? Currency);
-
-/// <summary>What POST /api/payments answers (docs/api-contracts/idempotency.md).</summary>
-public abstract record CreatePaymentOutcome
-{
-    /// <summary>201: this request created the payment.</summary>
-    public sealed record Created(PaymentDetails Payment) : CreatePaymentOutcome;
-
-    /// <summary>A repeat of a completed request: the stored response, exactly as first sent.</summary>
-    public sealed record Replayed(int StatusCode, string Body, string? Location) : CreatePaymentOutcome;
-
-    /// <summary>202: a repeat while the first request is still in progress; the payment's current state.</summary>
-    public sealed record InProgress(PaymentDetails Payment) : CreatePaymentOutcome;
-}
 
 /// <summary>POST /api/payments.</summary>
 /// <remarks>
@@ -44,23 +30,22 @@ public abstract record CreatePaymentOutcome
 /// reservation and wrongly answering "insufficient amount".
 /// </para>
 /// </remarks>
-public sealed partial class CreatePaymentHandler(
-    IApplicationDbContext db,
+public sealed class CreatePaymentHandler(
+    PaymentsDbContext db,
     ICurrentIdentity identity,
-    IObligationBalances balances,
-    PaymentSubmission submission,
+    ObligationBalances balances,
+    IdempotencyStore idempotency,
+    OutboxDispatcher dispatcher,
     IOptions<OutboxOptions> outboxOptions,
-    IOptions<IdempotencyOptions> idempotencyOptions,
-    IDatabaseErrors databaseErrors,
-    TimeProvider time,
-    ILogger<CreatePaymentHandler> logger
+    TimeProvider time
 )
 {
+    private const string Operation = IdempotencyKeys.CreatePaymentOperation;
     private const int MaxAttempts = 3;
 
     public static string LocationOf(Guid paymentId) => $"/api/payments/{paymentId}";
 
-    public async Task<CreatePaymentOutcome> HandleAsync(
+    public async Task<IdempotentOutcome<PaymentDetails>> HandleAsync(
         CreatePaymentCommand command,
         string? idempotencyKey,
         CancellationToken cancellationToken
@@ -72,7 +57,7 @@ public sealed partial class CreatePaymentHandler(
 
         // A key already used for a valid request answers first: different content (even invalid content)
         // under that key is a reuse (409), not a validation error.
-        var earlier = await FindLiveRecordAsync(key, cancellationToken);
+        var earlier = await idempotency.FindLiveAsync(Operation, key, cancellationToken);
         Money amount;
         try
         {
@@ -80,17 +65,23 @@ public sealed partial class CreatePaymentHandler(
         }
         catch (RequestValidationException) when (earlier is not null)
         {
-            throw KeyReused(key);
+            throw IdempotencyStore.KeyReused(key);
         }
         var fingerprint = IdempotencyKeys.CreatePaymentFingerprint(command.ObligationId, amount, Money.Currency);
 
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             // Fast path for repeats. Only an optimization: correctness comes from the unique index below.
-            var existing = attempt == 1 ? earlier : await FindLiveRecordAsync(key, cancellationToken);
+            var existing = attempt == 1 ? earlier : await idempotency.FindLiveAsync(Operation, key, cancellationToken);
             if (existing is not null)
             {
-                return await ReplayAsync(existing, fingerprint, cancellationToken);
+                return await IdempotencyStore.ReplayAsync(
+                    existing,
+                    fingerprint,
+                    (id, ct) => PaymentQueries.GetDetailsAsync(db, identity.PartnerId, id, ct),
+                    LocationOf,
+                    cancellationToken
+                );
             }
 
             var created = await TryReserveAndCreateAsync(
@@ -113,7 +104,7 @@ public sealed partial class CreatePaymentHandler(
             // Not cancellable by the client: once the payment exists, abandoning the call helps nobody.
             if (outboxOptions.Value.DispatchInline)
             {
-                await submission.DispatchAsync(outboxId, CancellationToken.None);
+                await dispatcher.DispatchAsync(outboxId, CancellationToken.None);
             }
 
             var details = await PaymentQueries.GetDetailsAsync(
@@ -122,67 +113,14 @@ public sealed partial class CreatePaymentHandler(
                 payment.Id,
                 CancellationToken.None
             ) ?? throw new InvalidOperationException($"Payment {payment.Id} disappeared after creation.");
-            await StoreResponseAsync(key, details);
-            return new CreatePaymentOutcome.Created(details);
+            var location = LocationOf(details.Id);
+            await idempotency.StoreCreatedAsync(Operation, key, details.Id, details, location);
+            return new IdempotentOutcome<PaymentDetails>.Created(details, location);
         }
 
         throw new InvalidOperationException(
             $"Could not register idempotency key '{key}' after {MaxAttempts} attempts."
         );
-    }
-
-    /// <summary>
-    /// The key's record if it exists and has not expired; an expired one is deleted. Only completed records
-    /// expire: an in-progress record (e.g. the process crashed before the response was stored) keeps its key
-    /// taken, otherwise a retry after the retention would create a second payment.
-    /// </summary>
-    private async Task<IdempotencyRecord?> FindLiveRecordAsync(string key, CancellationToken cancellationToken)
-    {
-        var record = await db
-            .IdempotencyRecords.AsNoTracking()
-            .SingleOrDefaultAsync(
-                r =>
-                    r.PartnerId == identity.PartnerId
-                    && r.Operation == IdempotencyKeys.CreatePaymentOperation
-                    && r.Key == key,
-                cancellationToken
-            );
-
-        if (record is null || record.Status != IdempotencyStatus.Completed || record.ExpiresAt > time.GetUtcNow())
-        {
-            return record;
-        }
-
-        // Past its retention the key is new again (contract). Delete only if it is still that expired row.
-        await db
-            .IdempotencyRecords.Where(r =>
-                r.Id == record.Id && r.Status == IdempotencyStatus.Completed && r.ExpiresAt <= time.GetUtcNow()
-            )
-            .ExecuteDeleteAsync(cancellationToken);
-        return null;
-    }
-
-    private async Task<CreatePaymentOutcome> ReplayAsync(
-        IdempotencyRecord record,
-        byte[] fingerprint,
-        CancellationToken cancellationToken
-    )
-    {
-        if (!record.RequestHash.AsSpan().SequenceEqual(fingerprint))
-        {
-            throw KeyReused(record.Key);
-        }
-
-        if (record is { Status: IdempotencyStatus.Completed, ResponseStatusCode: { } status, ResponseBody: { } body })
-        {
-            return new CreatePaymentOutcome.Replayed(status, body, record.ResponseLocation);
-        }
-
-        var current = await PaymentQueries.GetDetailsAsync(db, identity.PartnerId, record.ResourceId, cancellationToken)
-            ?? throw new InvalidOperationException(
-                $"Idempotency key '{record.Key}' refers to missing payment {record.ResourceId}."
-            );
-        return new CreatePaymentOutcome.InProgress(current);
     }
 
     /// <summary>
@@ -205,23 +143,8 @@ public sealed partial class CreatePaymentHandler(
             var payment = CustomerPayment.CreateReserved(identity.PartnerId, obligationId, operatorId, amount, now);
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            try
-            {
-                // 1. Claim the key first: an identical concurrent request blocks here until we finish.
-                db.IdempotencyRecords.Add(
-                    new IdempotencyRecord(
-                        identity.PartnerId,
-                        IdempotencyKeys.CreatePaymentOperation,
-                        key,
-                        fingerprint,
-                        payment.Id,
-                        now,
-                        idempotencyOptions.Value.Retention
-                    )
-                );
-                await db.SaveChangesAsync(cancellationToken);
-            }
-            catch (DbUpdateException ex) when (databaseErrors.IsUniqueKeyViolation(ex))
+            // 1. Claim the key first: an identical concurrent request blocks here until we finish.
+            if (!await idempotency.TryClaimAsync(Operation, key, fingerprint, payment.Id, now, cancellationToken))
             {
                 await transaction.RollbackAsync(cancellationToken);
                 db.ChangeTracker.Clear();
@@ -263,35 +186,6 @@ public sealed partial class CreatePaymentHandler(
         }
     }
 
-    private async Task StoreResponseAsync(string key, PaymentDetails details)
-    {
-        var body = JsonSerializer.Serialize(details, JsonDefaults.Options);
-        var location = LocationOf(details.Id);
-        var now = time.GetUtcNow();
-        var updated = await db
-            .IdempotencyRecords.Where(r =>
-                r.PartnerId == identity.PartnerId
-                && r.Operation == IdempotencyKeys.CreatePaymentOperation
-                && r.Key == key
-                && r.ResourceId == details.Id
-            )
-            .ExecuteUpdateAsync(setters =>
-                setters
-                    .SetProperty(r => r.Status, IdempotencyStatus.Completed)
-                    .SetProperty(r => r.ResponseStatusCode, 201)
-                    .SetProperty(r => r.ResponseBody, body)
-                    .SetProperty(r => r.ResponseLocation, location)
-                    .SetProperty(r => r.CompletedAt, now)
-                    .SetProperty(r => r.ExpiresAt, now + idempotencyOptions.Value.Retention)
-            );
-
-        if (updated != 1)
-        {
-            // The payment exists, so the client still gets 201; repeats will see the record as in progress (202).
-            LogResponseNotStored(logger, key, details.Id);
-        }
-    }
-
     /// <summary>
     /// The conditional UPDATE matched no row. Let the domain rule say why, from the current state, so the
     /// client gets the same error codes as before (404, obligation_not_active, insufficient_available_amount).
@@ -328,13 +222,4 @@ public sealed partial class CreatePaymentHandler(
 
         return errors.Count > 0 ? throw new RequestValidationException(errors) : amount;
     }
-
-    private static DomainException KeyReused(string key) =>
-        new("idempotency_key_reused", $"Idempotency key '{key}' was already used for a different request.");
-
-    [LoggerMessage(
-        Level = LogLevel.Error,
-        Message = "Idempotency record for key {Key} (payment {PaymentId}) was not updated with the response"
-    )]
-    private static partial void LogResponseNotStored(ILogger logger, string key, Guid paymentId);
 }

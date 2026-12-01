@@ -1,6 +1,6 @@
 # ADR 0001: Modular monolith і окремий mock provider
 
-- **Статус:** прийнято
+- **Статус:** прийнято; шари всередині Payment Management спрощено в [ADR 0013](0013-simplified-application-structure.md)
 - **Дата:** 2026-11-30
 
 ## Контекст

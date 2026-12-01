@@ -3,14 +3,15 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Application.Refunds;
 using Payment.Domain;
 using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Refunds;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -215,7 +216,7 @@ public sealed class RefundTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         Provider.RefundBehaviour = _ => new ProviderSubmission.Rejected("provider_rejected_400");
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+            await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
         }
 
         Assert.Equal(RefundStatus.Unknown, await RefundStatusAsync(refund.Id));
@@ -305,14 +306,14 @@ public sealed class RefundTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     private async Task<RefundStatus> RefundStatusAsync(Guid refundId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Refunds.Where(r => r.Id == refundId).Select(r => r.Status).SingleAsync(Ct);
     }
 
     private async Task<List<LedgerEntry>> LedgerOfAsync(int obligationId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.LedgerEntries.AsNoTracking().Where(e => e.ObligationId == obligationId).ToListAsync(Ct);
     }
 

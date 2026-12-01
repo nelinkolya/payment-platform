@@ -14,8 +14,7 @@ A learning project: payment and debt-repayment management with a mock payment pr
 
 ```text
 src/Payment.Domain          entities, value objects (Money), invariants — no dependencies
-src/Payment.Application     use cases; depends on Domain only
-src/Payment.Infrastructure  EF Core (PaymentsDbContext), external clients
+src/Payment.Application     use cases + Persistence/ (EF Core, PaymentsDbContext, migrations) + Provider/ (typed client); ADR 0013
 src/Payment.Api             ASP.NET Core host, composition root (port 5080)
 src/Payment.ServiceDefaults OpenTelemetry, health checks, ProblemDetails shared by all services
 src/MockPaymentProvider     separate service with its own database (port 5090)
@@ -39,7 +38,7 @@ dotnet test --project tests/IntegrationTests          # needs Docker (DOCKER_HOS
 dotnet test --project tests/ConcurrencyTests          # regression races; add `-- --explicit only` for the 12-approach investigation
 dotnet run --project src/Payment.Api                  # applies migrations on start (Development)
 dotnet run --project src/MockPaymentProvider          # port 5090; amounts ending in .13 are declined
-dotnet ef migrations add <Name> --project src/Payment.Infrastructure --startup-project src/Payment.Api --output-dir Persistence/Migrations
+dotnet ef migrations add <Name> --project src/Payment.Application --startup-project src/Payment.Api --output-dir Persistence/Migrations
 cd tests/EndToEndTests && npx playwright test       # needs the database (docker compose) running
 dotnet csharpier format .                             # C# formatting; CI runs `csharpier check`
 cd src/Payment.Web && npm run dev | npm run test:run | npm run lint | npm run typecheck | npm run format
@@ -50,9 +49,10 @@ Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project wi
 ## Rules
 
 - **.NET:** `net11.0`, nullable enabled, warnings are errors, central package management (`Directory.Packages.props` — add versions there, never in a `.csproj`). Only nuget.org (`nuget.config`).
+- **Structure (ADR 0013):** no interface with a single implementation; interfaces only at real boundaries (`IPaymentProviderClient`, `ICurrentIdentity`). Use cases use `PaymentsDbContext` directly. Idempotent POSTs go through `IdempotencyStore`; reconciling a new kind of provider record derives from `ProviderReconciliation<TCheck>`; outbox message types are handled in `OutboxDispatcher`.
 - **Money:** always `Payment.Domain.Money` / `decimal(19,2)`. Never round an incoming amount; reject more than two decimal places (ADR 0003).
 - **Balance:** `Outstanding`, `Reserved`, `Available = Outstanding − Reserved` with the transitions in spec §3. A timeout is `Unknown`, never `Failed`.
-- **Balance concurrency (ADR 0004):** never load an obligation and save a changed balance without a lock. Reserve through `IObligationBalances.TryReserveAsync` (atomic conditional UPDATE); complete payments through `PaymentCompletion` (UPDLOCK on the obligation, then the domain). Any new balance-changing path gets a test in `tests/ConcurrencyTests`.
+- **Balance concurrency (ADR 0004):** never load an obligation and save a changed balance without a lock. Reserve through `ObligationBalances.TryReserveAsync` (atomic conditional UPDATE); complete payments through `PaymentCompletion` (UPDLOCK on the obligation, then the domain). Any new balance-changing path gets a test in `tests/ConcurrencyTests`.
 - **Transactions:** reserve + create payment (+ outbox) in one local transaction; never hold a transaction open across an HTTP call to the provider.
 - **No hidden retries:** no `EnableRetryOnFailure`. Retries are explicit and visible.
 - **Idempotency (docs/api-contracts/idempotency.md):** state-creating POSTs take an `Idempotency-Key`. Uniqueness comes from the unique index `(PartnerId, Operation, Key)`, never from a check-then-insert; a 2601/2627 means "another request won" — read its record and replay. Insert the key first in the transaction. Clients create one key per intent and reuse it for retries.

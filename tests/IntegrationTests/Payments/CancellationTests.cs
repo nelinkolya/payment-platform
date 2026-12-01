@@ -4,9 +4,9 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Payment.Application.Abstractions;
 using Payment.Application.Idempotency;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Refunds;
 using Payment.Domain;
 using Payment.Domain.Payments;
@@ -153,11 +153,11 @@ public sealed class CancellationTests(SqlServerFixture sqlServer) : ApiTestBase(
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refunding.WaitAsync(Wait, Ct));
 
         await WaitUntilAsync(async () =>
-            await RecordStatusAsync(RequestRefundHandler.Operation, key) == IdempotencyStatus.Completed
+            await RecordStatusAsync(IdempotencyKeys.RefundPaymentOperation, key) == IdempotencyStatus.Completed
         );
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
             Assert.Equal(
                 RefundStatus.Processing,
                 await db.Refunds.Where(r => r.PaymentId == payment.Id).Select(r => r.Status).SingleAsync(Ct)
@@ -189,7 +189,7 @@ public sealed class CancellationTests(SqlServerFixture sqlServer) : ApiTestBase(
         // Rolled back: no payment, no key, no reservation, nothing sent to the provider.
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
             Assert.False(await db.Payments.AnyAsync(p => p.ObligationId == obligationId, Ct));
             Assert.False(await db.IdempotencyRecords.AnyAsync(r => r.Key == key, Ct));
         }
@@ -215,7 +215,7 @@ public sealed class CancellationTests(SqlServerFixture sqlServer) : ApiTestBase(
     private async Task<CustomerPayment> SinglePaymentOfAsync(int obligationId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         CustomerPayment? payment = null;
         await WaitUntilAsync(async () =>
         {
@@ -228,7 +228,7 @@ public sealed class CancellationTests(SqlServerFixture sqlServer) : ApiTestBase(
     private async Task<IdempotencyStatus?> RecordStatusAsync(string operation, string key)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db
             .IdempotencyRecords.Where(r => r.Operation == operation && r.Key == key)
             .Select(r => (IdempotencyStatus?)r.Status)

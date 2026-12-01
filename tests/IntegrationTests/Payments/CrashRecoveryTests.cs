@@ -2,11 +2,12 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -99,7 +100,7 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
                 scope.ServiceProvider.GetRequiredService<PaymentsDbContext>()
             );
             await Assert.ThrowsAsync<SimulatedCrashException>(() =>
-                scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct)
+                scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct)
             );
             Assert.True(crash.Happened.Task.IsCompleted);
         }
@@ -133,7 +134,7 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         // …and another dispatcher takes the message over and closes it without a second submission.
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+            await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
         }
 
         Assert.Equal(PaymentStatus.Succeeded, await StatusOfAsync(payment));
@@ -141,7 +142,7 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         Assert.Equal(2, Provider.Submissions.Count(s => s.PaymentId == payment)); // the lost attempt + the retry
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
             Assert.NotNull(
                 await db.OutboxMessages.Where(m => m.Id == messageId).Select(m => m.ProcessedAt).SingleAsync(Ct)
             );
@@ -171,7 +172,7 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
     )> MessageStateAsync(long messageId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         var m = await db
             .OutboxMessages.AsNoTracking()
             .Where(m => m.Id == messageId)
@@ -189,7 +190,7 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
     private async Task<long> OutboxMessageOfAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.OutboxMessages.Where(m => m.PaymentId == paymentId).Select(m => m.Id).SingleAsync(Ct);
     }
 
@@ -202,14 +203,14 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
     private async Task<PaymentStatus> StatusOfAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.Where(p => p.Id == paymentId).Select(p => p.Status).SingleAsync(Ct);
     }
 
     private async Task<int> InboxCountAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.InboxMessages.CountAsync(m => m.PaymentId == paymentId, Ct);
     }
 }

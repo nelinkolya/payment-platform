@@ -1,9 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Payment.Application.Persistence;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 
 namespace Payment.ConcurrencyTests.Investigation;
 

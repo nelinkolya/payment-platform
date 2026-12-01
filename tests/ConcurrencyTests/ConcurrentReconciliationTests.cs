@@ -3,11 +3,12 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests;
@@ -81,7 +82,7 @@ public sealed class ConcurrentReconciliationTests(SqlServerFixture sqlServer) : 
             occurrence: 2
         );
         var dispatch = dispatchScope
-            .ServiceProvider.GetRequiredService<PaymentSubmission>()
+            .ServiceProvider.GetRequiredService<OutboxDispatcher>()
             .DispatchAsync(messageId, Ct);
         await hold.Reached.Task.WaitAsync(Wait, Ct);
 
@@ -177,7 +178,7 @@ public sealed class ConcurrentReconciliationTests(SqlServerFixture sqlServer) : 
     private async Task DispatchAsync(long messageId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+        await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
     }
 
     private async Task<ReconciliationOutcome> ReconcileAsync(Guid paymentId)
@@ -189,14 +190,14 @@ public sealed class ConcurrentReconciliationTests(SqlServerFixture sqlServer) : 
     private async Task<PaymentStatus> StatusOfAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.Where(p => p.Id == paymentId).Select(p => p.Status).SingleAsync(Ct);
     }
 
     private async Task<int> InboxCountAsync(Guid paymentId, string type)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.InboxMessages.CountAsync(m => m.PaymentId == paymentId && m.Type == type, Ct);
     }
 }

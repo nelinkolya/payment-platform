@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Payments;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests;
