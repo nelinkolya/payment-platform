@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
+import { MandateSection } from '../mandates/MandateSection'
 import { ScheduleSection } from '../schedules/ScheduleSection'
 import { useObligation } from './api'
 
@@ -33,6 +34,8 @@ export function ObligationPage() {
         {formatMoney(o.principalAmount)}, outstanding {formatMoney(o.outstandingAmount)}, reserved{' '}
         {formatMoney(o.reservedAmount)}, available {formatMoney(o.availableAmount)}
       </p>
+      <h3>Direct-debit mandate</h3>
+      <MandateSection obligationId={o.id} obligationActive={o.status === 'Active'} />
       <h3>Payment schedule</h3>
       <ScheduleSection obligationId={o.id} />
     </section>

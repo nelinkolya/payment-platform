@@ -49,6 +49,7 @@ internal sealed partial class ApplicationExceptionHandler(
         "invalid_instalment_count",
         "instalment_too_small",
         "calendar_not_available",
+        "invalid_account",
     ];
 
     /// <summary>nginx's "client closed request": nobody is waiting for this response.</summary>

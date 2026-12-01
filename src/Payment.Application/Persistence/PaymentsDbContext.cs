@@ -6,6 +6,7 @@ using Payment.Domain;
 using Payment.Domain.Calendar;
 using Payment.Domain.Customers;
 using Payment.Domain.Ledger;
+using Payment.Domain.Mandates;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
@@ -47,6 +48,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 
     public DbSet<ScheduledInstalment> ScheduledInstalments => Set<ScheduledInstalment>();
 
+    public DbSet<Mandate> Mandates => Set<Mandate>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -72,5 +75,6 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         configurationBuilder.Properties<LedgerEntryType>().HaveConversion<string>().HaveMaxLength(30);
         configurationBuilder.Properties<RefundStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<InstalmentStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<MandateStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
 }

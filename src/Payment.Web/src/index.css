@@ -372,8 +372,14 @@ label.inline {
   color: var(--muted);
 }
 
+.status-active {
+  color: var(--ok);
+}
+
 .status-cancelled,
-.status-removed {
+.status-removed,
+.status-revoked,
+.status-pending {
   opacity: 0.7;
 }
 

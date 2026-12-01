@@ -75,6 +75,56 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
             : Task.FromResult<IReadOnlyList<ProviderCharge>>(Refunds.TryGetValue(refundId, out var r) ? r : []);
     }
 
+    /// <summary>Every mandate registration received (our mandate id, account digits).</summary>
+    public ConcurrentQueue<(Guid MandateId, string AccountLast4)> MandateRegistrations { get; } = new();
+
+    /// <summary>Every revocation received (the provider's mandate id).</summary>
+    public ConcurrentQueue<string> MandateRevocations { get; } = new();
+
+    /// <summary>How mandate registrations are answered (default: accepted, provider id derived from ours).</summary>
+    public Func<Guid, ProviderSubmission> MandateBehaviour { get; set; } =
+        mandateId => new ProviderSubmission.Accepted(ProviderMandateIdFor(mandateId));
+
+    /// <summary>What a mandate lookup finds per mandate (provider ids); empty by default.</summary>
+    public ConcurrentDictionary<Guid, string[]> MandateRecords { get; } = new();
+
+    public Task<IReadOnlyList<string>> LookupMandatesAsync(Guid mandateId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(MandateRecords.TryGetValue(mandateId, out var ids) ? ids : []);
+
+    /// <summary>When set, revocations answer "no such mandate" (404 at the provider).</summary>
+    public bool RevocationNotFound { get; set; }
+
+    /// <summary>When set, revocations get no answer (provider down).</summary>
+    public bool RevocationUnavailable { get; set; }
+
+    public Task<ProviderSubmission> RegisterMandateAsync(
+        Guid mandateId,
+        string accountLast4,
+        CancellationToken cancellationToken
+    )
+    {
+        MandateRegistrations.Enqueue((mandateId, accountLast4));
+        Trace("register-mandate", mandateId);
+        return Task.FromResult(MandateBehaviour(mandateId));
+    }
+
+    public Task<ProviderSubmission> RevokeMandateAsync(string providerMandateId, CancellationToken cancellationToken)
+    {
+        if (RevocationUnavailable)
+        {
+            throw new ProviderUnavailableException("Simulated timeout.");
+        }
+
+        MandateRevocations.Enqueue(providerMandateId);
+        return Task.FromResult<ProviderSubmission>(
+            RevocationNotFound
+                ? new ProviderSubmission.Rejected("mandate_not_found")
+                : new ProviderSubmission.Accepted(providerMandateId)
+        );
+    }
+
+    public static string ProviderMandateIdFor(Guid mandateId) => ProviderIdFor(mandateId);
+
     /// <summary>A deterministic provider refund id (a GUID, "D" format, like the real provider's).</summary>
     public static string ProviderRefundIdFor(Guid refundId) => ProviderIdFor(refundId);
 

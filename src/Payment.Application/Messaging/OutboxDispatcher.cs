@@ -3,9 +3,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Mandates;
 using Payment.Application.Payments;
 using Payment.Application.Persistence;
 using Payment.Application.Refunds;
+using Payment.Domain.Mandates;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -13,7 +15,8 @@ namespace Payment.Application.Messaging;
 
 /// <summary>
 /// Dispatches the outbox: <c>submit-payment</c> sends a payment to the provider, <c>submit-refund</c> a refund
-/// (ADR 0009), and records what came back. Both share the claim, the lease, the retries and "gave up".
+/// (ADR 0009), <c>register-mandate</c> / <c>revoke-mandate</c> a direct-debit mandate (ADR 0015), and records
+/// what came back. All share the claim, the lease, the retries and "gave up".
 /// Run inline right after the creating transaction commits, and by the background worker for
 /// anything left over (a crash after commit, a provider that was down, an expired lease).
 /// </summary>
@@ -59,16 +62,24 @@ public sealed partial class OutboxDispatcher(
         using var activity = PaymentTelemetry.StartContinuation("outbox " + message.Type, message.TraceParent);
         activity?.SetTag("payment.id", message.PaymentId);
         activity?.SetTag("refund.id", message.RefundId);
+        activity?.SetTag("mandate.id", message.MandateId);
         activity?.SetTag("outbox.attempt", message.Attempts + 1);
         try
         {
-            if (message.Type == OutboxMessage.SubmitRefund)
+            switch (message.Type)
             {
-                await SubmitRefundAsync(message, token);
-            }
-            else
-            {
-                await SubmitAsync(message, token, cancellationToken);
+                case OutboxMessage.SubmitRefund:
+                    await SubmitRefundAsync(message, token);
+                    break;
+                case OutboxMessage.RegisterMandate:
+                    await RegisterMandateAsync(message, token);
+                    break;
+                case OutboxMessage.RevokeMandate:
+                    await RevokeMandateAsync(message, token);
+                    break;
+                default:
+                    await SubmitAsync(message, token, cancellationToken);
+                    break;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -80,15 +91,17 @@ public sealed partial class OutboxDispatcher(
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            LogUnexpected(logger, ex, message.PaymentId);
+            LogUnexpected(logger, ex, message.Type, message.SubjectId);
             await ScheduleRetryAsync(message, token, ex.Message);
         }
     }
 
     private async Task SubmitAsync(OutboxMessage message, Guid token, CancellationToken cancellationToken)
     {
+        var paymentId = message.PaymentId
+            ?? throw new InvalidOperationException($"Message {message.Id} has no payment.");
         var payment = await db
-            .Payments.Where(p => p.Id == message.PaymentId)
+            .Payments.Where(p => p.Id == paymentId)
             .Select(p => new { p.Status, p.Amount })
             .SingleOrDefaultAsync(cancellationToken);
 
@@ -101,12 +114,12 @@ public sealed partial class OutboxDispatcher(
 
         try
         {
-            switch (await provider.SubmitAsync(message.PaymentId, payment.Amount, CancellationToken.None))
+            switch (await provider.SubmitAsync(paymentId, payment.Amount, CancellationToken.None))
             {
                 case ProviderSubmission.Accepted accepted:
                     await PaymentStatusChanges.MoveAsync(
                         db,
-                        message.PaymentId,
+                        paymentId,
                         PaymentStatus.Processing,
                         time.GetUtcNow(),
                         accepted.ProviderPaymentId
@@ -119,23 +132,12 @@ public sealed partial class OutboxDispatcher(
                 // moved: failing the payment now would release a reservation the provider is holding money for.
                 case ProviderSubmission.Rejected rejected
                     when message.Attempts == 0 && payment.Status == PaymentStatus.Reserved:
-                    await completion.CompleteAsync(
-                        message.PaymentId,
-                        false,
-                        null,
-                        rejected.Reason,
-                        CancellationToken.None
-                    );
+                    await completion.CompleteAsync(paymentId, false, null, rejected.Reason, CancellationToken.None);
                     await MarkProcessedAsync(message.Id, token, error: null);
                     break;
 
                 case ProviderSubmission.Rejected rejected:
-                    await PaymentStatusChanges.MoveAsync(
-                        db,
-                        message.PaymentId,
-                        PaymentStatus.Unknown,
-                        time.GetUtcNow()
-                    );
+                    await PaymentStatusChanges.MoveAsync(db, paymentId, PaymentStatus.Unknown, time.GetUtcNow());
                     await ScheduleRetryAsync(
                         message,
                         token,
@@ -148,8 +150,8 @@ public sealed partial class OutboxDispatcher(
         {
             // Timeout ≠ failure: the provider may have taken the money. Unknown now, and try again later with
             // the same key; the retry either finds the charge or makes it.
-            LogProviderUnavailable(logger, ex, message.PaymentId, message.Attempts + 1);
-            await PaymentStatusChanges.MoveAsync(db, message.PaymentId, PaymentStatus.Unknown, time.GetUtcNow());
+            LogProviderUnavailable(logger, ex, message.Type, paymentId, message.Attempts + 1);
+            await PaymentStatusChanges.MoveAsync(db, paymentId, PaymentStatus.Unknown, time.GetUtcNow());
             await ScheduleRetryAsync(message, token, ex.Message);
         }
     }
@@ -235,8 +237,120 @@ public sealed partial class OutboxDispatcher(
         }
         catch (ProviderUnavailableException ex)
         {
-            LogProviderUnavailable(logger, ex, message.PaymentId, message.Attempts + 1);
+            LogProviderUnavailable(logger, ex, message.Type, message.SubjectId, message.Attempts + 1);
             await RefundStatusChanges.MoveAsync(db, refundId, RefundStatus.Unknown, time.GetUtcNow());
+            await ScheduleRetryAsync(message, token, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Registers a pending mandate. The provider's answer is final (no webhook): accepted → Active, an outright
+    /// refusal on a first attempt → Failed. No definite answer leaves it Pending and retries with the same key,
+    /// which either finds the registration that went through or makes it.
+    /// </summary>
+    private async Task RegisterMandateAsync(OutboxMessage message, Guid token)
+    {
+        var mandateId = message.MandateId
+            ?? throw new InvalidOperationException($"Message {message.Id} has no mandate.");
+        var mandate = await db
+            .Mandates.AsNoTracking()
+            .Where(m => m.Id == mandateId)
+            .Select(m => new { m.Status, m.AccountLast4 })
+            .SingleOrDefaultAsync(CancellationToken.None);
+        if (mandate?.Status is not MandateStatus.Pending)
+        {
+            await MarkProcessedAsync(message.Id, token, error: null); // decided already, or gone
+            return;
+        }
+
+        try
+        {
+            switch (await provider.RegisterMandateAsync(mandateId, mandate.AccountLast4, CancellationToken.None))
+            {
+                case ProviderSubmission.Accepted accepted:
+                    await MandateStatusChanges.ActivateAsync(
+                        db,
+                        mandateId,
+                        accepted.ProviderPaymentId,
+                        time.GetUtcNow()
+                    );
+                    await MarkProcessedAsync(message.Id, token, error: null);
+                    break;
+
+                case ProviderSubmission.Rejected rejected:
+                    var found = await provider.LookupMandatesAsync(mandateId, CancellationToken.None);
+                    if (found.Count > 0)
+                    {
+                        await MandateStatusChanges.ActivateAsync(db, mandateId, found[0], time.GetUtcNow());
+                    }
+                    else
+                    {
+                        await MandateStatusChanges.FailAsync(db, mandateId, rejected.Reason, time.GetUtcNow());
+                    }
+
+                    await MarkProcessedAsync(message.Id, token, error: null);
+                    break;
+            }
+        }
+        catch (ProviderUnavailableException ex)
+        {
+            LogProviderUnavailable(logger, ex, message.Type, mandateId, message.Attempts + 1);
+            // Before giving up, ask once more whether an earlier attempt got through: a registration that did
+            // should not stay Pending for good because its last answer was lost.
+            if (message.Attempts + 1 >= options.Value.MaxAttempts && await FoundAtProviderAsync(mandateId) is { } found)
+            {
+                await MandateStatusChanges.ActivateAsync(db, mandateId, found, time.GetUtcNow());
+                await MarkProcessedAsync(message.Id, token, error: null);
+                return;
+            }
+
+            await ScheduleRetryAsync(message, token, ex.Message);
+        }
+    }
+
+    /// <summary>The provider's mandate for ours, or null if it has none or does not answer.</summary>
+    private async Task<string?> FoundAtProviderAsync(Guid mandateId)
+    {
+        try
+        {
+            var found = await provider.LookupMandatesAsync(mandateId, CancellationToken.None);
+            return found.Count > 0 ? found[0] : null;
+        }
+        catch (ProviderUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Tells the provider about a revocation that already took effect here. Done when the provider confirms it
+    /// or has no such mandate; retried while it does not answer.
+    /// </summary>
+    private async Task RevokeMandateAsync(OutboxMessage message, Guid token)
+    {
+        var mandateId = message.MandateId
+            ?? throw new InvalidOperationException($"Message {message.Id} has no mandate.");
+        var mandate = await db
+            .Mandates.AsNoTracking()
+            .Where(m => m.Id == mandateId)
+            .Select(m => new { m.ProviderMandateId, m.ProviderRevokedAt })
+            .SingleOrDefaultAsync(CancellationToken.None);
+        if (mandate is null || mandate.ProviderRevokedAt is not null || mandate.ProviderMandateId is null)
+        {
+            await MarkProcessedAsync(message.Id, token, error: null);
+            return;
+        }
+
+        try
+        {
+            // Accepted (revoked) and Rejected (the provider has no such mandate) both leave nothing to debit with.
+            await provider.RevokeMandateAsync(mandate.ProviderMandateId, CancellationToken.None);
+            await MandateStatusChanges.ConfirmRevokedAsync(db, mandateId, time.GetUtcNow());
+            await MarkProcessedAsync(message.Id, token, error: null);
+        }
+        catch (ProviderUnavailableException ex)
+        {
+            LogProviderUnavailable(logger, ex, message.Type, mandateId, message.Attempts + 1);
             await ScheduleRetryAsync(message, token, ex.Message);
         }
     }
@@ -261,7 +375,7 @@ public sealed partial class OutboxDispatcher(
         if (attempts >= options.Value.MaxAttempts)
         {
             // Given up: the payment stays Unknown and reconciliation finds out what happened.
-            LogGaveUp(logger, message.PaymentId, attempts);
+            LogGaveUp(logger, message.Type, message.SubjectId, attempts);
             var reason = "gave up: " + trimmed;
             await Owned(message.Id, token)
                 .ExecuteUpdateAsync(s =>
@@ -297,24 +411,25 @@ public sealed partial class OutboxDispatcher(
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Provider gave no definite answer for payment {PaymentId} (attempt {Attempt}); Unknown, will retry"
+        Message = "Provider gave no definite answer to {MessageType} for {SubjectId} (attempt {Attempt}); will retry"
     )]
     private static partial void LogProviderUnavailable(
         ILogger logger,
         Exception exception,
-        Guid paymentId,
+        string messageType,
+        Guid subjectId,
         int attempt
     );
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "Submitting payment {PaymentId} failed unexpectedly; counted as an attempt"
+        Message = "{MessageType} for {SubjectId} failed unexpectedly; counted as an attempt"
     )]
-    private static partial void LogUnexpected(ILogger logger, Exception exception, Guid paymentId);
+    private static partial void LogUnexpected(ILogger logger, Exception exception, string messageType, Guid subjectId);
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "Gave up submitting payment {PaymentId} after {Attempts} attempts; left Unknown for reconciliation"
+        Message = "Gave up {MessageType} for {SubjectId} after {Attempts} attempts; a payment or refund stays Unknown for reconciliation, a mandate stays Pending"
     )]
-    private static partial void LogGaveUp(ILogger logger, Guid paymentId, int attempts);
+    private static partial void LogGaveUp(ILogger logger, string messageType, Guid subjectId, int attempts);
 }

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Idempotency;
 using Payment.Application.Identities;
+using Payment.Application.Mandates;
 using Payment.Application.Messaging;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
@@ -37,6 +38,8 @@ public static class DependencyInjection
         services.AddScoped<ScheduleQueries>();
         services.AddScoped<CreateScheduleHandler>();
         services.AddScoped<ScheduleChanges>();
+        services.AddScoped<MandateQueries>();
+        services.AddScoped<MandateCommands>();
         return services;
     }
 }

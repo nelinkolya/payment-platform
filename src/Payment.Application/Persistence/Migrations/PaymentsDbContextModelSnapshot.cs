@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201200215_PaymentSchedules";
+    public override string LastMigrationId => "20261201202747_Mandates";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -156,10 +156,13 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("LockedUntil")
                     .HasColumnType("datetimeoffset");
 
+                b.Property<Guid?>("MandateId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<DateTimeOffset>("NextAttemptAt")
                     .HasColumnType("datetimeoffset");
 
-                b.Property<Guid>("PaymentId")
+                b.Property<Guid?>("PaymentId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<DateTimeOffset?>("ProcessedAt")
@@ -181,6 +184,9 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("MandateId")
+                    .HasFilter("[MandateId] IS NOT NULL");
+
                 b.HasIndex("NextAttemptAt")
                     .HasDatabaseName("IX_OutboxMessages_Due")
                     .HasFilter("[ProcessedAt] IS NULL");
@@ -194,7 +200,10 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("RefundId")
                     .HasFilter("[RefundId] IS NOT NULL");
 
-                b.ToTable("OutboxMessages");
+                b.ToTable("OutboxMessages", t =>
+                    {
+                        t.HasCheckConstraint("CK_OutboxMessages_Subject", "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
+                    });
             });
 
         modelBuilder.Entity("Payment.Application.Reconciliation.ReconciliationCheck", b =>
@@ -937,6 +946,74 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
             });
 
+        modelBuilder.Entity("Payment.Domain.Mandates.Mandate", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("AccountLast4")
+                    .IsRequired()
+                    .HasMaxLength(4)
+                    .IsUnicode(false)
+                    .HasColumnType("char(4)")
+                    .IsFixedLength();
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("CreatedByOperatorId")
+                    .HasColumnType("int");
+
+                b.Property<string>("FailureReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("ObligationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.Property<string>("ProviderMandateId")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<DateTimeOffset?>("ProviderRevokedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset?>("RevokedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int?>("RevokedByOperatorId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedByOperatorId");
+
+                b.HasIndex("ObligationId")
+                    .IsUnique()
+                    .HasDatabaseName("UX_Mandates_Obligation_Live")
+                    .HasFilter("[Status] IN ('Pending', 'Active')");
+
+                b.HasIndex("PartnerId");
+
+                b.HasIndex("RevokedByOperatorId");
+
+                b.HasIndex("ObligationId", "CreatedAt");
+
+                b.ToTable("Mandates");
+            });
+
         modelBuilder.Entity("Payment.Domain.Obligations.Obligation", b =>
             {
                 var id = b.Property<int>("Id")
@@ -1346,11 +1423,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Payment.Application.Messaging.OutboxMessage", b =>
             {
+                b.HasOne("Payment.Domain.Mandates.Mandate", null)
+                    .WithMany()
+                    .HasForeignKey("MandateId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
                 b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
                     .WithMany()
                     .HasForeignKey("PaymentId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Payment.Domain.Refunds.Refund", null)
                     .WithMany()
@@ -1408,6 +1489,32 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Refunds.Refund", null)
                     .WithMany()
                     .HasForeignKey("RefundId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("Payment.Domain.Mandates.Mandate", b =>
+            {
+                b.HasOne("Payment.Domain.Partners.Operator", null)
+                    .WithMany()
+                    .HasForeignKey("CreatedByOperatorId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Obligations.Obligation", null)
+                    .WithMany()
+                    .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Operator", null)
+                    .WithMany()
+                    .HasForeignKey("RevokedByOperatorId")
                     .OnDelete(DeleteBehavior.Restrict);
             });
 

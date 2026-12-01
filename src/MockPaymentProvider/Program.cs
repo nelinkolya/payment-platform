@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using MockPaymentProvider.Mandates;
 using MockPaymentProvider.Payments;
 using MockPaymentProvider.Simulation;
 using Payment.ServiceDefaults;
@@ -32,6 +33,7 @@ app.UseStatusCodePages();
 app.MapDefaultEndpoints();
 app.MapProviderPayments();
 app.MapProviderRefunds();
+app.MapProviderMandates();
 app.MapSimulation();
 
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
