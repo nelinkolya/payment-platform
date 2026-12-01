@@ -30,6 +30,8 @@ public sealed class ProviderPayment
         IdempotencyKey = idempotencyKey;
         Status = ProviderPaymentStatus.Pending;
         CreatedAt = createdAt;
+        // The merchant's trace (W3C traceparent of the request): processing and the webhook continue it.
+        TraceParent = System.Diagnostics.Activity.Current?.Id;
     }
 
     public Guid Id { get; private set; }
@@ -53,6 +55,9 @@ public sealed class ProviderPayment
     public DateTimeOffset? CompletedAt { get; private set; }
 
     public DateTimeOffset? WebhookDeliveredAt { get; private set; }
+
+    /// <summary>W3C traceparent of the request that created it (null outside a trace).</summary>
+    public string? TraceParent { get; private set; }
 
     public void Complete(bool succeeded, string? declineReason, DateTimeOffset now)
     {

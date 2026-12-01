@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.Extensions.Options;
+using Payment.Application.Common;
 using Payment.Application.Reconciliation;
 
 namespace Payment.Api.Background;
@@ -23,6 +24,8 @@ public sealed partial class ReconciliationJob(
     [AutomaticRetry(Attempts = 0)] // the next scheduled run is the retry
     public async Task<Dictionary<ReconciliationOutcome, int>> RunAsync(CancellationToken cancellationToken)
     {
+        // One trace per run; each payment's check joins that payment's own trace and links back to this run.
+        using var run = PaymentTelemetry.Source.StartActivity(Id, System.Diagnostics.ActivityKind.Internal);
         var outcomes = new Dictionary<ReconciliationOutcome, int>();
         var deadline = time.GetUtcNow() + options.Value.RunBudget;
 

@@ -20,6 +20,15 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
 
     public bool LookupUnavailable { get; set; }
 
+    /// <summary>
+    /// The trace each call to the provider ran in (call, our payment or refund id, trace id): what a real
+    /// provider would receive as the traceparent header of that request (ADR 0010).
+    /// </summary>
+    public ConcurrentQueue<(string Call, Guid Id, string? TraceId)> Traces { get; } = new();
+
+    private void Trace(string call, Guid id) =>
+        Traces.Enqueue((call, id, System.Diagnostics.Activity.Current?.TraceId.ToHexString()));
+
     /// <summary>Every refund submission received (refund id, provider payment id, amount).</summary>
     public ConcurrentQueue<(Guid RefundId, string ProviderPaymentId, Money Amount)> RefundSubmissions { get; } = new();
 
@@ -38,6 +47,7 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     )
     {
         RefundSubmissions.Enqueue((refundId, providerPaymentId, amount));
+        Trace("refund", refundId);
         var result = RefundBehaviour(refundId);
         if (result is ProviderSubmission.Accepted accepted)
         {
@@ -57,10 +67,13 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
         return Task.FromResult(result);
     }
 
-    public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken) =>
-        LookupUnavailable
+    public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken)
+    {
+        Trace("lookup-refund", refundId);
+        return LookupUnavailable
             ? throw new ProviderUnavailableException("Simulated lookup failure.")
             : Task.FromResult<IReadOnlyList<ProviderCharge>>(Refunds.TryGetValue(refundId, out var r) ? r : []);
+    }
 
     /// <summary>A deterministic provider refund id (a GUID, "D" format, like the real provider's).</summary>
     public static string ProviderRefundIdFor(Guid refundId) => ProviderIdFor(refundId);
@@ -78,12 +91,15 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     /// <summary>An anomaly: the provider holds several charges for one payment.</summary>
     public void SetCharges(Guid paymentId, params ProviderCharge[] charges) => Charges[paymentId] = charges;
 
-    public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken) =>
-        LookupUnavailable
+    public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        Trace("lookup", paymentId);
+        return LookupUnavailable
             ? throw new ProviderUnavailableException("Simulated lookup failure.")
             : Task.FromResult<IReadOnlyList<ProviderCharge>>(
                 Charges.TryGetValue(paymentId, out var charges) ? charges : []
             );
+    }
 
     public void AcceptAll() => _behaviour = Accept;
 
@@ -100,6 +116,7 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     public async Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken)
     {
         Submissions.Enqueue((paymentId, amount));
+        Trace("submit", paymentId);
 
         var held = Interlocked.Exchange(ref _held, null);
         if (held is null)

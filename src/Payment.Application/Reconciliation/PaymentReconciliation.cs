@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
+using Payment.Application.Common;
 using Payment.Application.Messaging;
 using Payment.Application.Payments;
 using Payment.Domain.Payments;
@@ -182,6 +183,14 @@ public sealed partial class PaymentReconciliation(
     /// <summary>Checks one payment with the provider and records when to look at it again.</summary>
     public async Task<ReconciliationOutcome> ReconcileAsync(Guid paymentId, CancellationToken cancellationToken)
     {
+        // Part of the payment's own trace (the request that created it), linked to this reconciliation run.
+        var traceParent = await db
+            .OutboxMessages.Where(m => m.PaymentId == paymentId && m.Type == OutboxMessage.SubmitPayment)
+            .Select(m => m.TraceParent)
+            .FirstOrDefaultAsync(cancellationToken);
+        using var activity = PaymentTelemetry.StartContinuation("reconcile payment", traceParent);
+        activity?.SetTag("payment.id", paymentId);
+
         ReconciliationOutcome outcome;
         try
         {
@@ -195,6 +204,7 @@ public sealed partial class PaymentReconciliation(
         }
 
         await RecordAsync(paymentId, outcome, cancellationToken);
+        activity?.SetTag("reconciliation.outcome", outcome.ToString());
         return outcome;
     }
 

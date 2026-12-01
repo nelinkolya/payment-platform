@@ -32,6 +32,8 @@ public sealed class ProviderRefund
         IdempotencyKey = idempotencyKey;
         Status = ProviderRefundStatus.Pending;
         CreatedAt = createdAt;
+        // The merchant's trace (W3C traceparent of the request): processing and the webhook continue it.
+        TraceParent = System.Diagnostics.Activity.Current?.Id;
     }
 
     public Guid Id { get; private set; }
@@ -54,6 +56,9 @@ public sealed class ProviderRefund
     public DateTimeOffset? CompletedAt { get; private set; }
 
     public DateTimeOffset? WebhookDeliveredAt { get; private set; }
+
+    /// <summary>W3C traceparent of the request that created it (null outside a trace).</summary>
+    public string? TraceParent { get; private set; }
 
     /// <summary>The money goes back to the customer. A refund of a captured payment does not fail here.</summary>
     public void Complete(DateTimeOffset now)

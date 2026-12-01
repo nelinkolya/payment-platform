@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
@@ -39,6 +40,18 @@ public sealed class PendingRefunds
 /// the webhook instead of losing it. Phase 1 still makes one delivery attempt per run, without
 /// signature or backoff (phase 4).
 /// </remarks>
+/// <summary>The provider's own traces of background work (ADR 0010).</summary>
+public static class ProviderTelemetry
+{
+    public static readonly ActivitySource Source = new("MockPaymentProvider.Processing");
+
+    /// <summary>A child of the merchant's stored trace, so the webhook it sends carries that trace back.</summary>
+    public static Activity? Continue(string name, string? traceParent) =>
+        ActivityContext.TryParse(traceParent, null, isRemote: true, out var parent)
+            ? Source.StartActivity(name, ActivityKind.Internal, parent)
+            : Source.StartActivity(name, ActivityKind.Internal);
+}
+
 public sealed partial class PaymentProcessor(
     PendingPayments queue,
     PendingRefunds refunds,
@@ -121,6 +134,7 @@ public sealed partial class PaymentProcessor(
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ProviderDbContext>();
             var refund = await db.Refunds.SingleAsync(r => r.Id == refundId, cancellationToken);
+            using var activity = ProviderTelemetry.Continue("process refund", refund.TraceParent);
 
             if (refund.Status == ProviderRefundStatus.Pending)
             {
@@ -180,6 +194,7 @@ public sealed partial class PaymentProcessor(
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<ProviderDbContext>();
             var payment = await db.Payments.SingleAsync(p => p.Id == paymentId, cancellationToken);
+            using var activity = ProviderTelemetry.Continue("process payment", payment.TraceParent);
 
             if (payment.Status == ProviderPaymentStatus.Pending)
             {

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
+using Payment.Application.Common;
 using Payment.Application.Messaging;
 using Payment.Application.Refunds;
 using Payment.Domain.Payments;
@@ -52,6 +53,12 @@ public sealed partial class PaymentSubmission(
     {
         db.ChangeTracker.Clear();
         var message = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == messageId, cancellationToken);
+
+        // Continue the trace of the request that wrote the message (ADR 0010): the provider call below carries it.
+        using var activity = PaymentTelemetry.StartContinuation("outbox " + message.Type, message.TraceParent);
+        activity?.SetTag("payment.id", message.PaymentId);
+        activity?.SetTag("refund.id", message.RefundId);
+        activity?.SetTag("outbox.attempt", message.Attempts + 1);
         try
         {
             if (message.Type == OutboxMessage.SubmitRefund)

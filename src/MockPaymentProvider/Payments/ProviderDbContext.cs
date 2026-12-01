@@ -25,6 +25,7 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
         payment.HasIndex(p => p.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
         payment.HasIndex(p => p.MerchantReference);
         payment.HasIndex(p => p.Status);
+        payment.Property(p => p.TraceParent).HasMaxLength(100).IsUnicode(false);
 
         var refund = modelBuilder.Entity<ProviderRefund>();
         refund.ToTable("Refunds");
@@ -40,5 +41,6 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
         refund.HasIndex(r => r.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
         refund.HasIndex(r => r.MerchantReference);
         refund.HasIndex(r => r.Status);
+        refund.Property(r => r.TraceParent).HasMaxLength(100).IsUnicode(false);
     }
 }

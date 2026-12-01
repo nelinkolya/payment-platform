@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
+using Payment.Application.Common;
 using Payment.Application.Messaging;
 using Payment.Application.Payments;
 using Payment.Application.Refunds;
@@ -52,6 +53,13 @@ public sealed partial class RefundReconciliation(
 
     public async Task<ReconciliationOutcome> ReconcileAsync(Guid refundId, CancellationToken cancellationToken)
     {
+        var traceParent = await db
+            .OutboxMessages.Where(m => m.RefundId == refundId)
+            .Select(m => m.TraceParent)
+            .FirstOrDefaultAsync(cancellationToken);
+        using var activity = PaymentTelemetry.StartContinuation("reconcile refund", traceParent);
+        activity?.SetTag("refund.id", refundId);
+
         ReconciliationOutcome outcome;
         try
         {
@@ -64,6 +72,7 @@ public sealed partial class RefundReconciliation(
         }
 
         await RecordAsync(refundId, outcome, cancellationToken);
+        activity?.SetTag("reconciliation.outcome", outcome.ToString());
         return outcome;
     }
 

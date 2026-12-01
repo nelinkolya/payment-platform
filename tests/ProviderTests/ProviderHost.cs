@@ -28,11 +28,14 @@ public sealed class SqlServerTestGroup : ICollectionFixture<SqlServerFixture>
 public sealed class ProviderHost : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
+    private readonly Uri? _webhookUrl;
     private readonly List<ServiceProvider> _clientProviders = [];
 
-    public ProviderHost(string connectionString)
+    /// <param name="webhookUrl">Where the provider delivers webhooks; by default nowhere (unreachable).</param>
+    public ProviderHost(string connectionString, Uri? webhookUrl = null)
     {
         _connectionString = connectionString;
+        _webhookUrl = webhookUrl;
         UseKestrel(0);
         StartServer();
         BaseAddress = new Uri(
@@ -54,7 +57,7 @@ public sealed class ProviderHost : WebApplicationFactory<Program>
         builder.UseSetting("Database:MigrateOnStartup", "true");
         // Payments stay pending: these tests are about the request path, not about webhooks.
         builder.UseSetting("Simulation:ProcessingDelay", "01:00:00");
-        builder.UseSetting("Simulation:WebhookUrl", "http://127.0.0.1:9/unreachable");
+        builder.UseSetting("Simulation:WebhookUrl", _webhookUrl?.ToString() ?? "http://127.0.0.1:9/unreachable");
     }
 
     public async Task<SimulationView> SimulateAsync(SimulationSettings settings)
