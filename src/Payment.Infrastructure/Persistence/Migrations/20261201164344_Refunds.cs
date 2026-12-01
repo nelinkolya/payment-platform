@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Payment.Infrastructure.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201161556_Refunds : Migration
+public partial class _20261201164344_Refunds : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -104,6 +104,11 @@ public partial class _20261201161556_Refunds : Migration
             column: "RefundId",
             filter: "[RefundId] IS NOT NULL");
 
+        migrationBuilder.AddCheckConstraint(
+            name: "CK_Obligations_Outstanding_WithinPrincipal",
+            table: "Obligations",
+            sql: "[OutstandingAmount] <= [PrincipalAmount]");
+
         migrationBuilder.CreateIndex(
             name: "IX_LedgerEntries_RefundId",
             table: "LedgerEntries",
@@ -128,6 +133,11 @@ public partial class _20261201161556_Refunds : Migration
             name: "IX_Refunds_PartnerId",
             table: "Refunds",
             column: "PartnerId");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_Refunds_PaymentId_CreatedAt",
+            table: "Refunds",
+            columns: new[] { "PaymentId", "CreatedAt" });
 
         migrationBuilder.CreateIndex(
             name: "IX_Refunds_Status_UpdatedAt",
@@ -178,6 +188,10 @@ public partial class _20261201161556_Refunds : Migration
         migrationBuilder.DropIndex(
             name: "IX_OutboxMessages_RefundId",
             table: "OutboxMessages");
+
+        migrationBuilder.DropCheckConstraint(
+            name: "CK_Obligations_Outstanding_WithinPrincipal",
+            table: "Obligations");
 
         migrationBuilder.DropIndex(
             name: "IX_LedgerEntries_RefundId",

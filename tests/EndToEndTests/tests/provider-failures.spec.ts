@@ -32,7 +32,7 @@ test('a payment survives two provider 503s thanks to retries', async ({ page }) 
   await expect(dialog).toBeHidden()
 
   const row = page.locator('tbody tr', { hasText: `$${amount}` }).first()
-  await expect(row.locator('.status')).toHaveText('Succeeded')
+  await expect(row.locator('.status:not(.refund)')).toHaveText('Succeeded')
 
   await page.getByRole('link', { name: 'Provider simulation' }).click()
   await expect(page.getByLabel('Provider counters')).toContainText('failed 2')

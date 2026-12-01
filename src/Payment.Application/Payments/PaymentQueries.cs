@@ -89,8 +89,11 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
             c.Id,
             c.FullName,
             op.Code,
+            // The live refund if there is one (at most one), otherwise the latest failed one: a tie on
+            // CreatedAt can never hide a live refund behind a failed one.
             db.Refunds.Where(r => r.PaymentId == p.Id)
-                .OrderByDescending(r => r.CreatedAt)
+                .OrderBy(r => r.Status == RefundStatus.Failed ? 1 : 0)
+                .ThenByDescending(r => r.CreatedAt)
                 .Select(r => new RefundSummary(r.Id, r.Status, r.FailureReason))
                 .FirstOrDefault()
         );

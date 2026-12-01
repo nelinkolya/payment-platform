@@ -12,8 +12,8 @@ using Payment.Infrastructure.Persistence;
 namespace Payment.Infrastructure.Persistence.Migrations;
 
 [DbContext(typeof(PaymentsDbContext))]
-[Migration("20261201161556_Refunds")]
-partial class _20261201161556_Refunds
+[Migration("20261201164344_Refunds")]
+partial class _20261201164344_Refunds
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -418,6 +418,8 @@ partial class _20261201161556_Refunds
                     {
                         t.HasCheckConstraint("CK_Obligations_Outstanding_NonNegative", "[OutstandingAmount] >= 0");
 
+                        t.HasCheckConstraint("CK_Obligations_Outstanding_WithinPrincipal", "[OutstandingAmount] <= [PrincipalAmount]");
+
                         t.HasCheckConstraint("CK_Obligations_Reserved_WithinOutstanding", "[ReservedAmount] >= 0 AND [ReservedAmount] <= [OutstandingAmount]");
                     });
 
@@ -675,6 +677,8 @@ partial class _20261201161556_Refunds
                     .IsUnique()
                     .HasDatabaseName("UX_Refunds_Payment_Active")
                     .HasFilter("[Status] <> N'Failed'");
+
+                b.HasIndex("PaymentId", "CreatedAt");
 
                 b.HasIndex("Status", "UpdatedAt");
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
@@ -192,6 +192,29 @@ export function useRequestRefund() {
       ])
     },
   })
+}
+
+/**
+ * A refund changes the obligation's balance only when it succeeds, which the list sees by polling, not through
+ * the refund mutation. When a refund on the page turns Succeeded, refresh the obligations (balances, and a
+ * paid-off obligation that is active again).
+ */
+export function useObligationsFollowRefunds(payments: Payment[] | undefined) {
+  const queryClient = useQueryClient()
+  const partner = useIdentityStore((s) => s.identity?.partner)
+  const settled = useRef(new Set<string>())
+
+  useEffect(() => {
+    if (!payments || !partner) return
+    let changed = false
+    for (const p of payments) {
+      if (p.refund?.status === 'Succeeded' && !settled.current.has(p.refund.id)) {
+        settled.current.add(p.refund.id)
+        changed = true
+      }
+    }
+    if (changed) void queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) })
+  }, [payments, partner, queryClient])
 }
 
 /**

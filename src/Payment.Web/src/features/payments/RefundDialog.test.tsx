@@ -150,4 +150,86 @@ describe('Refunds on the payments page', () => {
     expect(keys).toHaveLength(2)
     expect(keys[0]).not.toBe(keys[1])
   })
+
+  it('drops a kept key once the row shows a refund: a later refund is a new intent', async () => {
+    const keys: (string | null)[] = []
+    let respond: 'fail' | 'conflict' = 'fail'
+    server.use(
+      http.post('/api/payments/pay-1/refund', ({ request }) => {
+        keys.push(request.headers.get('Idempotency-Key'))
+        return respond === 'fail'
+          ? HttpResponse.json({ title: 'Bad gateway' }, { status: 502 })
+          : HttpResponse.json(
+              { title: 'Conflict', code: 'refund_already_requested' },
+              { status: 409 },
+            )
+      }),
+    )
+    const user = await renderPage([succeeded])
+    const dialog = await openRefund(user)
+    await user.click(within(dialog).getByRole('button', { name: 'Refund' }))
+    await within(dialog).findByRole('alert')
+    await user.click(within(dialog).getByRole('button', { name: 'Close (keep for retry)' }))
+    const firstKey = keys[0]
+
+    // The lost attempt did create a refund, which has failed since: the server now shows it on the row.
+    server.use(
+      http.get('/api/payments', () =>
+        HttpResponse.json(
+          paged([
+            {
+              ...succeeded,
+              refund: { id: 'r-1', status: 'Failed', failureReason: 'provider_rejected_400' },
+            },
+          ]),
+        ),
+      ),
+    )
+    await user.selectOptions(screen.getByLabelText('Status filter'), 'Succeeded') // refetch
+    await screen.findByText('Refund Failed')
+    const button = screen.getByRole('button', { name: /Refund payment of/ })
+    expect(button).toHaveTextContent(/^Refund$/)
+
+    respond = 'conflict'
+    const next = await openRefund(user)
+    await user.click(within(next).getByRole('button', { name: 'Refund' }))
+    await within(next).findByRole('alert')
+    expect(keys.at(-1)).not.toBe(firstKey) // not a replay of the old, resolved attempt
+  })
+
+  it('refreshes the obligations when a refund on the page succeeds', async () => {
+    let obligationRequests = 0
+    let refundStatus: 'Processing' | 'Succeeded' = 'Processing'
+    server.use(
+      http.get('/api/obligations', () => {
+        obligationRequests++
+        return HttpResponse.json(paged([]))
+      }),
+    )
+    server.use(
+      http.get('/api/payments', () =>
+        HttpResponse.json(
+          paged([
+            { ...succeeded, refund: { id: 'r-1', status: refundStatus, failureReason: null } },
+          ]),
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    const { queryClient } = renderInApp(<PaymentsPage />)
+    // As in the app (createQueryClient): cached obligations stay fresh for 30 s unless invalidated.
+    queryClient.setQueryDefaults(['obligations'], { staleTime: 30_000 })
+    await screen.findByText('Refund Processing')
+    // Mount the obligations query (the create dialog reads it), then leave it cached.
+    await user.click(screen.getByRole('button', { name: 'New payment' }))
+    await waitFor(() => expect(obligationRequests).toBe(1))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    refundStatus = 'Succeeded' // the next poll (the refund was in flight) sees the provider's webhook applied
+
+    await screen.findByText('Refund Succeeded', undefined, { timeout: 5000 })
+    // The cached obligations (fresh for 30 s otherwise) are stale now: the next reader fetches the new balance.
+    await user.click(screen.getByRole('button', { name: 'New payment' }))
+    await waitFor(() => expect(obligationRequests).toBe(2))
+  })
 })

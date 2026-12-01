@@ -33,12 +33,12 @@ test('duplicate and out-of-order webhooks leave one correct outcome', async ({ p
   await dialog.getByRole('button', { name: 'Create payment' }).click()
   await expect(dialog).toBeHidden()
 
-  const status = page.locator('tbody tr', { hasText: `$${amount}` }).first().locator('.status')
+  const status = page.locator('tbody tr', { hasText: `$${amount}` }).first().locator('.status:not(.refund)')
   await expect(status).toHaveText('Succeeded')
   // The late "processing" (and its copies) arrive after the outcome: it must not move back.
   await page.waitForTimeout(2000)
   await page.reload()
-  await expect(page.locator('tbody tr', { hasText: `$${amount}` }).first().locator('.status')).toHaveText(
+  await expect(page.locator('tbody tr', { hasText: `$${amount}` }).first().locator('.status:not(.refund)')).toHaveText(
     'Succeeded',
   )
 })

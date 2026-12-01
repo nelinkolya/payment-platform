@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201161556_Refunds";
+    public override string LastMigrationId => "20261201164344_Refunds";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -420,6 +420,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_Obligations_Outstanding_NonNegative", "[OutstandingAmount] >= 0");
 
+                        t.HasCheckConstraint("CK_Obligations_Outstanding_WithinPrincipal", "[OutstandingAmount] <= [PrincipalAmount]");
+
                         t.HasCheckConstraint("CK_Obligations_Reserved_WithinOutstanding", "[ReservedAmount] >= 0 AND [ReservedAmount] <= [OutstandingAmount]");
                     });
 
@@ -677,6 +679,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasDatabaseName("UX_Refunds_Payment_Active")
                     .HasFilter("[Status] <> N'Failed'");
+
+                b.HasIndex("PaymentId", "CreatedAt");
 
                 b.HasIndex("Status", "UpdatedAt");
 

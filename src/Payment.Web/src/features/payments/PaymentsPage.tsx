@@ -5,6 +5,7 @@ import {
   isFinal,
   isRefundable,
   paymentStatuses,
+  useObligationsFollowRefunds,
   usePaymentUntilFinal,
   usePayments,
   type CreatePaymentInput,
@@ -25,9 +26,11 @@ export function PaymentsPage() {
   // A payment request whose outcome is unknown outlives the dialog, with its idempotency key.
   const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
   const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
-  // The payment whose refund dialog is open (local UI state), and refund keys with an unknown outcome, per
-  // payment: reopening the dialog for that payment resumes the same request instead of starting a new one.
-  const [refunding, setRefunding] = useState<Payment | null>(null)
+  // The payment whose refund dialog is open (local UI state: only its id; the payment itself stays in the
+  // query cache), and refund keys with an unknown outcome, per payment: reopening the dialog for that payment
+  // resumes the same request instead of starting a new one.
+  const [refundingId, setRefundingId] = useState<string | null>(null)
+  const refunding = data?.items.find((p) => p.id === refundingId) ?? null
   const [unresolvedRefunds, setUnresolvedRefunds] = useState<Record<string, string>>({})
   const setUnresolvedRefund = useCallback((paymentId: string, key: string | null) => {
     setUnresolvedRefunds((keys) => {
@@ -37,6 +40,13 @@ export function PaymentsPage() {
       return next
     })
   }, [])
+
+  useObligationsFollowRefunds(data?.items)
+
+  // A kept key only means something while the row shows no refund. Once the server shows one (created by
+  // that very attempt, or by someone else), the attempt is resolved: a later refund is a new intent with a
+  // new key, never a replay of the old one.
+  const resumeKeyFor = (p: Payment) => (p.refund == null ? unresolvedRefunds[p.id] : undefined)
 
   const totalPages = data ? Math.max(1, Math.ceil(data.totalCount / data.pageSize)) : 1
 
@@ -123,9 +133,9 @@ export function PaymentsPage() {
                     <button
                       type="button"
                       aria-label={`Refund payment of ${formatMoney(p.amount)} to ${p.customerName}`}
-                      onClick={() => setRefunding(p)}
+                      onClick={() => setRefundingId(p.id)}
                     >
-                      {unresolvedRefunds[p.id] ? 'Resume refund' : 'Refund'}
+                      {resumeKeyFor(p) ? 'Resume refund' : 'Refund'}
                     </button>
                   )}
                 </td>
@@ -170,9 +180,9 @@ export function PaymentsPage() {
       {refunding && (
         <RefundDialog
           payment={refunding}
-          resumeKey={unresolvedRefunds[refunding.id] ?? null}
+          resumeKey={resumeKeyFor(refunding) ?? null}
           onUnresolvedChange={setUnresolvedRefund}
-          onClose={() => setRefunding(null)}
+          onClose={() => setRefundingId(null)}
         />
       )}
       {tracked.map((id) => (

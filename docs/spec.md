@@ -36,6 +36,7 @@
 Інваріанти (CHECK constraints у БД, перевірка в домені):
 
 - `OutstandingAmount ≥ 0`
+- `OutstandingAmount ≤ PrincipalAmount` (refund повертає лише сплачене, фаза 4e)
 - `ReservedAmount ≥ 0`
 - `ReservedAmount ≤ OutstandingAmount` (тобто `Available ≥ 0`)
 

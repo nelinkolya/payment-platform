@@ -58,6 +58,9 @@ The fix: when the existing refund carries the same key, replay it. `ProviderRefu
 | Same key again; another key while active | Replay of the same refund; 409 `refund_already_requested`; one submission at the provider |
 | No key / no operator / another partner's payment | 400 / 401 / 404 |
 | Provider refuses outright (400) | `Failed`, no money moved; a new refund may follow |
+| Provider refuses a **retry** after an attempt with no answer | Still `Unknown`: the first attempt may have moved the money |
+| Not found while a retry is still due | Unchanged |
+| `Processing`, then the provider "loses" it | `NeedsAttention`, nothing changed |
 | Provider gives no answer | `Unknown`, debt unchanged; reconciliation finds it succeeded and applies the provider's event; the late webhook is a duplicate |
 | Provider never received it, nothing pending | Reconciliation: `Failed` (`not_found_at_provider`) |
 | The scheduled job | Reconciles refunds after payments |
@@ -71,13 +74,25 @@ The fix: when the existing refund carries the same key, replay it. `ProviderRefu
 | Refund webhook and refund reconciliation at once | One compensation, outstanding back to 1000 |
 | Refund of one payment and settlement of another on the same obligation | Both apply: 1000 − 300 − 200 + 300 = 800 |
 
+`tests/ConcurrencyTests/ConcurrentRefundReconciliationTests.cs` covers the "not found → Failed" path, which is the dangerous one. A refund failed while the provider is in fact returning the money would never reinstate the debt, because its late webhook is ignored as "already final". So, as for payments (`CommandGate`, no delays):
+
+| Interleaving | Result |
+|---|---|
+| A retry is accepted between reconciliation's outbox read and refund read | `Processing`, debt unchanged |
+| Reconciliation runs between the dispatcher's status update and its closing of the message | `NeedsAttention`, never `Failed` |
+| Two `refund.succeeded` events with **different** ids at once (the inbox lets both through) | One compensation: the obligation lock and the re-read under it decide, five rounds |
+
+Removing the "quiet" guard or the "first attempt only" refusal guard fails a test (checked by hand).
+
 `tests/ProviderTests/ProviderRefundTests.cs` runs against the real mock provider through the API's real client: replay by key, 409 for a second key, ten concurrent identical refunds, and 400 for a pending payment or a partial amount.
 
 UI: `RefundDialog.test.tsx` covers:
 - which rows offer a refund;
 - the key sent with the request;
 - the same key on an automatic retry, on a manual Retry, and after closing and reopening;
-- a new key for a new intent after a definite refusal.
+- a new key for a new intent after a definite refusal;
+- a kept key is dropped once the row shows a refund, so a later refund is a new intent and not a replay of the resolved one;
+- the obligations are refreshed when a refund on the page turns `Succeeded`: the balance changes only then, not when the refund is requested.
 
 Playwright (`refunds.spec.ts`) goes end to end: create a payment, refund it, and the provider's webhook shows `Refund Succeeded`.
 

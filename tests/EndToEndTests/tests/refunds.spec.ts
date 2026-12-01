@@ -34,7 +34,7 @@ test('a succeeded payment can be refunded once, and the refund succeeds', async 
   await expect(create).toBeHidden()
 
   const row = page.locator('tbody tr', { hasText: `$${amount}` }).first()
-  await expect(row.locator('.status').first()).toHaveText('Succeeded')
+  await expect(row.locator('.status:not(.refund)')).toHaveText('Succeeded')
 
   await row.getByRole('button', { name: /^Refund payment of/ }).click()
   const refund = page.getByRole('dialog', { name: 'Refund payment' })

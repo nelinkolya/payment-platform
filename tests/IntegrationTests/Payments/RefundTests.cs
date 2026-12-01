@@ -201,6 +201,51 @@ public sealed class RefundTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     }
 
     [Fact]
+    public async Task A_refusal_after_an_ambiguous_attempt_leaves_the_refund_Unknown()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var payment = await CreateSucceededPaymentAsync(obligationId, 300m);
+        Provider.RefundBehaviour = _ => throw new ProviderUnavailableException("Simulated timeout.");
+        var refund = await RequestRefundAsync(payment.Id); // first attempt: no answer, the money may be moving
+        var messageId = await ReopenRefundMessageAsync(refund.Id);
+
+        // The retry is refused outright. After an ambiguous attempt that proves nothing: still Unknown.
+        Provider.RefundBehaviour = _ => new ProviderSubmission.Rejected("provider_rejected_400");
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+        }
+
+        Assert.Equal(RefundStatus.Unknown, await RefundStatusAsync(refund.Id));
+        Assert.Equal(Money.FromDecimal(700m), (await ReadObligationAsync(obligationId)).OutstandingAmount);
+    }
+
+    [Fact]
+    public async Task A_refund_not_found_while_its_submission_is_still_pending_is_left_alone()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var payment = await CreateSucceededPaymentAsync(obligationId, 300m);
+        Provider.RefundBehaviour = _ => throw new ProviderUnavailableException("Simulated timeout.");
+        var refund = await RequestRefundAsync(payment.Id);
+        await ReopenRefundMessageAsync(refund.Id); // a retry is still due
+
+        Assert.Equal(ReconciliationOutcome.Unchanged, await ReconcileRefundAsync(refund.Id));
+        Assert.Equal(RefundStatus.Unknown, await RefundStatusAsync(refund.Id));
+    }
+
+    [Fact]
+    public async Task A_Processing_refund_the_provider_lost_is_flagged_not_failed()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var payment = await CreateSucceededPaymentAsync(obligationId, 300m);
+        var refund = await RequestRefundAsync(payment.Id); // accepted: Processing
+        Provider.Refunds.TryRemove(refund.Id, out _); // …and then "unknown" to the provider
+
+        Assert.Equal(ReconciliationOutcome.NeedsAttention, await ReconcileRefundAsync(refund.Id));
+        Assert.Equal(RefundStatus.Processing, await RefundStatusAsync(refund.Id));
+    }
+
+    [Fact]
     public async Task A_refund_the_provider_never_received_is_failed_once_nothing_is_pending()
     {
         var obligationId = await CreateObligationAsync(1000m);
@@ -236,6 +281,17 @@ public sealed class RefundTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         await scope.ServiceProvider.GetRequiredService<Payment.Api.Background.ReconciliationJob>().RunAsync(Ct);
 
         Assert.Equal(RefundStatus.Succeeded, await RefundStatusAsync(refund.Id));
+    }
+
+    private async Task<long> ReopenRefundMessageAsync(Guid refundId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        await db.Database.ExecuteSqlAsync(
+            $"UPDATE dbo.OutboxMessages SET ProcessedAt = NULL, LockedUntil = NULL, ClaimToken = NULL, NextAttemptAt = SYSUTCDATETIME() WHERE RefundId = {refundId}",
+            Ct
+        );
+        return await db.OutboxMessages.Where(m => m.RefundId == refundId).Select(m => m.Id).SingleAsync(Ct);
     }
 
     private async Task<ReconciliationOutcome> ReconcileRefundAsync(Guid refundId)
