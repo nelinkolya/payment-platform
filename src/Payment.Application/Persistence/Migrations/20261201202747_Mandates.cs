@@ -122,8 +122,8 @@ public partial class _20261201202747_Mandates : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-            // PaymentId becomes NOT NULL again: mandate messages have none, so they cannot survive the rollback.
-            migrationBuilder.Sql("DELETE FROM [OutboxMessages] WHERE [MandateId] IS NOT NULL;");
+        // PaymentId becomes NOT NULL again: mandate messages have none, so they cannot survive the rollback.
+        migrationBuilder.Sql("DELETE FROM [OutboxMessages] WHERE [MandateId] IS NOT NULL;");
 
         migrationBuilder.DropForeignKey(
             name: "FK_OutboxMessages_Mandates_MandateId",

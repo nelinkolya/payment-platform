@@ -107,7 +107,7 @@
 
 - **Mandate** — дозвіл клієнта на автоматичні списання за зобов'язанням. Зберігаємо лише останні 4 цифри рахунку (інакше 400 `invalid_account`).
 - **Стани:** `Pending` (реєструється в провайдера) → `Active` | `Failed`; `Active` → `Revoked`. Не більше одного `Pending`/`Active` на зобов'язання (409 `mandate_already_exists`); після `Failed`/`Revoked` можна створити новий. Зобов'язання має бути `Active`.
-- `POST /api/obligations/{id}/mandate` з `Idempotency-Key` і `{ accountLast4 }`. Реєстрація в провайдера йде через outbox, тому відповідь може бути `Pending`. `GET /api/obligations/{id}/mandate` — останній mandate (немає → 404).
+- `POST /api/obligations/{id}/mandate` з `Idempotency-Key` і `{ accountLast4 }`. Реєстрація в провайдера йде через outbox, тому відповідь може бути `Pending`. `GET /api/obligations/{id}/mandate` — живий mandate, а якщо його немає, найновіший (жодного → 404).
 - `POST /api/obligations/{id}/mandates/{mandateId}/revoke` — за id mandate, який бачить оператор (не «той, що живий зараз»); діє одразу; повторне відкликання — 200; `Pending` → 409 `mandate_pending`; `Failed` → 409 `mandate_not_active`. `GET` показує живий mandate, якщо він є, інакше найновіший. Провайдеру повідомляє outbox, `providerRevokedAt` — коли він підтвердив.
 - Запити, що змінюють mandate, потребують `X-Operator-Id`.
 

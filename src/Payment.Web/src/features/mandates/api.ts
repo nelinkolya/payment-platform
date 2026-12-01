@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { ApiError, apiRequest } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
@@ -32,9 +33,25 @@ export const mandateKeys = {
 const PENDING_POLL_MS = 2_000
 const PENDING_POLLS = 30
 
-/** The latest mandate, or null when the obligation never had one (404). Polls while it is Pending. */
+/**
+ * How often to poll a mandate (ms), or false. Only a Pending one, and only for its first `PENDING_POLLS`
+ * fetches, counted from when *this* mandate was first seen Pending: the query's own update count also holds
+ * earlier mandates of the obligation, focus refetches and mutation results.
+ */
+export function pendingPollInterval(
+  mandate: Mandate | null | undefined,
+  updateCount: number,
+  firstSeen: { id: string; count: number } | null,
+): number | false {
+  if (mandate?.status !== 'Pending') return false
+  const since = firstSeen?.id === mandate.id ? firstSeen.count : updateCount
+  return updateCount - since < PENDING_POLLS ? PENDING_POLL_MS : false
+}
+
+/** The obligation's live mandate, else its newest; null when it never had one (404). Polls while Pending. */
 export function useMandate(obligationId: number) {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const firstSeen = useRef<{ id: string; count: number } | null>(null)
   return useQuery({
     queryKey: mandateKeys.detail(partner ?? '', obligationId),
     queryFn: async ({ signal }) => {
@@ -48,12 +65,15 @@ export function useMandate(obligationId: number) {
     enabled: partner !== undefined,
     staleTime: 0,
     // Registration happens after the request (outbox): follow it until the provider has answered, but only
-    // for a while (counted in our own fetches, not by comparing our clock with the server's createdAt). A
-    // mandate still Pending after that waits on outbox retries minutes apart; focus or reload refreshes it.
-    refetchInterval: (query) =>
-      query.state.data?.status === 'Pending' && query.state.dataUpdateCount < PENDING_POLLS
-        ? PENDING_POLL_MS
-        : false,
+    // for a while. A mandate still Pending after that waits on outbox retries minutes apart; focus or reload
+    // refreshes it.
+    refetchInterval: (query) => {
+      const mandate = query.state.data
+      if (mandate?.status === 'Pending' && firstSeen.current?.id !== mandate.id) {
+        firstSeen.current = { id: mandate.id, count: query.state.dataUpdateCount }
+      }
+      return pendingPollInterval(mandate, query.state.dataUpdateCount, firstSeen.current)
+    },
   })
 }
 
@@ -68,9 +88,17 @@ function useMandateCache() {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
   return {
-    store: (mandate: Mandate) => {
-      if (partner)
-        queryClient.setQueryData(mandateKeys.detail(partner, mandate.obligationId), mandate)
+    /**
+     * Shows the mutation's answer at once, then asks the server again: a fetch already in flight must not
+     * overwrite it with an older state (cancelled first), and the answer itself may be old (an idempotent
+     * replay returns the body stored when the key was first used).
+     */
+    store: async (mandate: Mandate) => {
+      if (!partner) return
+      const queryKey = mandateKeys.detail(partner, mandate.obligationId)
+      await queryClient.cancelQueries({ queryKey })
+      queryClient.setQueryData(queryKey, mandate)
+      void queryClient.invalidateQueries({ queryKey })
     },
     /** A 409 means the mandate on screen is out of date (another operator acted): show the server's. */
     refreshOnConflict: (error: Error, input: { obligationId: number }) => {

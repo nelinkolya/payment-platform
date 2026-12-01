@@ -295,7 +295,30 @@ public sealed partial class OutboxDispatcher(
         catch (ProviderUnavailableException ex)
         {
             LogProviderUnavailable(logger, ex, message.Type, mandateId, message.Attempts + 1);
+            // Before giving up, ask once more whether an earlier attempt got through: a registration that did
+            // should not stay Pending for good because its last answer was lost.
+            if (message.Attempts + 1 >= options.Value.MaxAttempts && await FoundAtProviderAsync(mandateId) is { } found)
+            {
+                await MandateStatusChanges.ActivateAsync(db, mandateId, found, time.GetUtcNow());
+                await MarkProcessedAsync(message.Id, token, error: null);
+                return;
+            }
+
             await ScheduleRetryAsync(message, token, ex.Message);
+        }
+    }
+
+    /// <summary>The provider's mandate for ours, or null if it has none or does not answer.</summary>
+    private async Task<string?> FoundAtProviderAsync(Guid mandateId)
+    {
+        try
+        {
+            var found = await provider.LookupMandatesAsync(mandateId, CancellationToken.None);
+            return found.Count > 0 ? found[0] : null;
+        }
+        catch (ProviderUnavailableException)
+        {
+            return null;
         }
     }
 

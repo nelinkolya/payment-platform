@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/render'
 import { server } from '../../test/server'
-import type { Mandate } from './api'
+import { pendingPollInterval, type Mandate } from './api'
 import { MandateSection } from './MandateSection'
 
 function makeMandate(overrides: Partial<Mandate> = {}): Mandate {
@@ -27,28 +27,28 @@ function makeMandate(overrides: Partial<Mandate> = {}): Mandate {
 
 describe('Mandate section', () => {
   it('creates a mandate with an idempotency key and follows it while pending', async () => {
-    let reads = 0
+    // The server's state: none, then Pending (registration queued), then Active after two more reads.
+    let created = false
+    let readsSinceCreate = 0
     const keys: (string | null)[] = []
     server.use(
       http.get('/api/obligations/1/mandate', () => {
-        reads++
-        return reads === 1
-          ? HttpResponse.json({ status: 404 }, { status: 404 })
-          : HttpResponse.json(makeMandate({ status: 'Active' }))
+        if (!created) return HttpResponse.json({ status: 404 }, { status: 404 })
+        readsSinceCreate++
+        return HttpResponse.json(
+          makeMandate(
+            readsSinceCreate <= 1
+              ? { status: 'Pending', providerMandateId: null }
+              : { status: 'Active' },
+          ),
+        )
       }),
       http.post('/api/obligations/1/mandate', ({ request }) => {
         keys.push(request.headers.get('Idempotency-Key'))
-        // Just created: within the window in which a pending mandate is polled.
-        return HttpResponse.json(
-          makeMandate({
-            status: 'Pending',
-            providerMandateId: null,
-            createdAt: new Date().toISOString(),
-          }),
-          {
-            status: 201,
-          },
-        )
+        created = true
+        return HttpResponse.json(makeMandate({ status: 'Pending', providerMandateId: null }), {
+          status: 201,
+        })
       }),
     )
     const user = userEvent.setup()
@@ -90,14 +90,18 @@ describe('Mandate section', () => {
     expect(posted).toBe(false)
   })
 
-  it('revokes an active mandate and then offers a new one', async () => {
+  it('revokes the mandate on screen, by its id, and then offers a new one', async () => {
+    let revoked = false
+    const revokedMandate = () =>
+      makeMandate({ status: 'Revoked', revokedBy: 'alice', revokedAt: '2026-12-01T16:00:00Z' })
     server.use(
-      http.get('/api/obligations/1/mandate', () => HttpResponse.json(makeMandate())),
-      http.post('/api/obligations/1/mandates/m-1/revoke', () =>
-        HttpResponse.json(
-          makeMandate({ status: 'Revoked', revokedBy: 'alice', revokedAt: '2026-12-01T16:00:00Z' }),
-        ),
+      http.get('/api/obligations/1/mandate', () =>
+        HttpResponse.json(revoked ? revokedMandate() : makeMandate()),
       ),
+      http.post('/api/obligations/1/mandates/m-1/revoke', () => {
+        revoked = true
+        return HttpResponse.json(revokedMandate())
+      }),
     )
     const user = userEvent.setup()
     renderInApp(<MandateSection obligationId={1} obligationActive />)
@@ -118,5 +122,17 @@ describe('Mandate section', () => {
 
     expect(await screen.findByText('The obligation is paid off.')).toBeInTheDocument()
     expect(screen.queryByRole('form', { name: 'Create mandate' })).not.toBeInTheDocument()
+  })
+
+  it('polls each pending mandate for its own first fetches, not the query’s lifetime', () => {
+    const first = makeMandate({ id: 'm-1', status: 'Pending' })
+    const second = makeMandate({ id: 'm-2', status: 'Pending' })
+
+    expect(pendingPollInterval(first, 5, { id: 'm-1', count: 5 })).toBe(2000)
+    expect(pendingPollInterval(first, 35, { id: 'm-1', count: 5 })).toBe(false) // gave up on m-1
+    // A new pending mandate later in the same query: counted from when it was first seen.
+    expect(pendingPollInterval(second, 40, { id: 'm-2', count: 40 })).toBe(2000)
+    expect(pendingPollInterval(second, 40, { id: 'm-1', count: 5 })).toBe(2000)
+    expect(pendingPollInterval(makeMandate({ status: 'Active' }), 1, null)).toBe(false)
   })
 })

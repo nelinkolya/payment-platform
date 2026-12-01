@@ -14,7 +14,7 @@ namespace Payment.Application.Mandates;
 public sealed record CreateMandateCommand(string? AccountLast4);
 
 /// <summary>
-/// POST /api/obligations/{id}/mandate and POST …/mandate/revoke (ADR 0015).
+/// POST /api/obligations/{id}/mandate and POST …/mandates/{mandateId}/revoke (ADR 0015).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -142,34 +142,37 @@ public sealed class MandateCommands(
     }
 
     /// <summary>
-    /// An already revoked mandate whose revocation no outbox message will deliver any more (the last one gave
-    /// up) and the provider never confirmed.
+    /// An already revoked mandate the provider has an id for but never confirmed revoking, with no revocation
+    /// queued any more (the last message gave up, and cleanup may since have deleted it): decided by the
+    /// mandate's own state, not by message history, which cleanup removes after the retention period.
     /// </summary>
     /// <remarks>
     /// The order matters. The dispatcher records the provider's confirmation (<c>ProviderRevokedAt</c>) before it
     /// closes its message, so we look for an open message first and only then read the confirmation. The other
-    /// way round, a revocation being confirmed between the two reads looks like "closed and never confirmed",
-    /// and a second message goes out (caught by <c>ConcurrentMandateTests</c>).
+    /// way round, a revocation being confirmed between the two reads looks like "nothing queued, never
+    /// confirmed", and a second message goes out (caught by <c>ConcurrentMandateTests</c>).
     /// </remarks>
     private async Task<bool> ProviderNeverHeardAsync(Guid mandateId, CancellationToken cancellationToken)
     {
-        var revocations = db.OutboxMessages.Where(m =>
-            m.MandateId == mandateId && m.Type == OutboxMessage.RevokeMandate
+        var queued = await db.OutboxMessages.AnyAsync(
+            m => m.MandateId == mandateId && m.Type == OutboxMessage.RevokeMandate && m.ProcessedAt == null,
+            cancellationToken
         );
-        if (
-            await revocations.AnyAsync(m => m.ProcessedAt == null, cancellationToken)
-            || !await revocations.AnyAsync(cancellationToken)
-        )
+        if (queued)
         {
             return false;
         }
 
-        var confirmed = await db
+        return await db
             .Mandates.AsNoTracking()
-            .Where(m => m.Id == mandateId)
-            .Select(m => m.ProviderRevokedAt)
-            .SingleAsync(cancellationToken);
-        return confirmed is null;
+            .AnyAsync(
+                m =>
+                    m.Id == mandateId
+                    && m.Status == MandateStatus.Revoked
+                    && m.ProviderMandateId != null
+                    && m.ProviderRevokedAt == null,
+                cancellationToken
+            );
     }
 
     /// <summary>One transaction: key record, obligation lock, mandate, outbox message. Null if the key was taken.</summary>

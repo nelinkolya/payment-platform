@@ -17,7 +17,12 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
 {
     // The worker must not pick up messages the tests dispatch by hand.
     protected override IReadOnlyDictionary<string, string?> Settings =>
-        new Dictionary<string, string?> { ["Outbox:PollInterval"] = "01:00:00" };
+        new Dictionary<string, string?>
+        {
+            ["Outbox:PollInterval"] = "01:00:00",
+            // The second dispatch of a message is its last: lets a test reach "about to give up" quickly.
+            ["Outbox:MaxAttempts"] = "2",
+        };
 
     [Fact]
     public async Task A_mandate_is_registered_with_the_provider_and_becomes_active()
@@ -165,6 +170,20 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
     }
 
     [Fact]
+    public async Task On_its_last_attempt_without_an_answer_a_registration_is_looked_up_before_giving_up()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        Provider.MandateBehaviour = _ => throw new ProviderUnavailableException("Simulated timeout.");
+        var mandate = await ReadAsync(await PostMandateAsync(obligationId, "6789")); // attempt 1: no answer
+
+        // An earlier attempt did get through; the answers were lost.
+        Provider.MandateRecords[mandate.Id] = [FakePaymentProvider.ProviderMandateIdFor(mandate.Id)];
+        await DispatchAsync(await MessageIdAsync(mandate.Id, OutboxMessage.RegisterMandate)); // the last attempt
+
+        Assert.Equal(MandateStatus.Active, await StatusOfAsync(mandate.Id));
+    }
+
+    [Fact]
     public async Task A_failed_mandate_cannot_be_revoked()
     {
         var obligationId = await CreateObligationAsync(1000m);
@@ -288,27 +307,28 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
     }
 
     [Fact]
-    public async Task A_revocation_the_provider_never_confirmed_is_sent_again_by_revoking_again()
+    public async Task A_revocation_the_provider_never_confirmed_is_sent_again_even_after_cleanup()
     {
         var obligationId = await CreateObligationAsync(1000m);
         var mandate = await ReadAsync(await PostMandateAsync(obligationId, "6789"));
         Provider.RevocationUnavailable = true;
         using (await RevokeAsync(obligationId, mandateId: mandate.Id)) { }
 
-        // Its outbox message gave up (provider down for too long).
+        // Its outbox message gave up (provider down for too long), and cleanup has since deleted it.
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
             await db
                 .OutboxMessages.Where(m => m.MandateId == mandate.Id && m.Type == OutboxMessage.RevokeMandate)
-                .ExecuteUpdateAsync(u => u.SetProperty(m => m.ProcessedAt, DateTimeOffset.UtcNow), Ct);
+                .ExecuteDeleteAsync(Ct);
         }
 
         Provider.RevocationUnavailable = false;
         var result = await ReadAsync(await RevokeAsync(obligationId, mandateId: mandate.Id));
 
+        // Decided by the mandate (revoked, never confirmed, nothing queued), not by message history.
         Assert.NotNull(result.ProviderRevokedAt);
-        Assert.Equal(2, await MessageCountAsync(mandate.Id, OutboxMessage.RevokeMandate));
+        Assert.Equal(1, await MessageCountAsync(mandate.Id, OutboxMessage.RevokeMandate));
         Assert.Single(Provider.MandateRevocations, id => id == mandate.ProviderMandateId);
     }
 

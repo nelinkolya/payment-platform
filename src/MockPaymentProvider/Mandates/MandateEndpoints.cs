@@ -70,15 +70,18 @@ internal static class MandateEndpoints
                     return failure;
                 }
 
-                var mandate = await db.Mandates.SingleOrDefaultAsync(m => m.Id == id, ct);
-                if (mandate is null)
-                {
-                    return Results.NotFound();
-                }
-
-                mandate.Revoke(time.GetUtcNow());
-                await db.SaveChangesAsync(ct);
-                return Results.Ok(ProviderMandateResponse.From(mandate));
+                // Conditional, so concurrent revocations agree on one RevokedAt.
+                var now = time.GetUtcNow();
+                await db
+                    .Mandates.Where(m => m.Id == id && m.Status == ProviderMandateStatus.Active)
+                    .ExecuteUpdateAsync(
+                        u =>
+                            u.SetProperty(m => m.Status, ProviderMandateStatus.Revoked)
+                                .SetProperty(m => m.RevokedAt, now),
+                        ct
+                    );
+                var mandate = await db.Mandates.AsNoTracking().SingleOrDefaultAsync(m => m.Id == id, ct);
+                return mandate is null ? Results.NotFound() : Results.Ok(ProviderMandateResponse.From(mandate));
             }
         );
     }

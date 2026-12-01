@@ -47,16 +47,4 @@ public sealed class ProviderMandate
     public DateTimeOffset CreatedAt { get; private set; }
 
     public DateTimeOffset? RevokedAt { get; private set; }
-
-    /// <summary>Idempotent: revoking a revoked mandate changes nothing.</summary>
-    public void Revoke(DateTimeOffset now)
-    {
-        if (Status == ProviderMandateStatus.Revoked)
-        {
-            return;
-        }
-
-        Status = ProviderMandateStatus.Revoked;
-        RevokedAt = now;
-    }
 }
