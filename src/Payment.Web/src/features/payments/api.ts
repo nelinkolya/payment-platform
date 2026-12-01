@@ -332,6 +332,8 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
     if (!final || !partner) return
     void queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) })
     void queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) })
+    // A final payment changes the obligation: its balance, and a success trims its schedule (ADR 0014).
+    void queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) })
     void resetScrolls(queryClient, partner)
     onFinal()
   }, [final, partner, queryClient, onFinal])

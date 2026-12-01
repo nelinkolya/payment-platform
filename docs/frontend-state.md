@@ -8,6 +8,10 @@
 |---|---|---|---|
 | Список платежів, деталі платежу | TanStack Query cache | `features/payments/api.ts` | Це дані сервера: кешування, фонове оновлення, скасування запитів і повтори вже є в бібліотеці |
 | Активні зобов'язання (для діалогу) | TanStack Query cache | `features/obligations/api.ts` | Те саме; інвалідуються після створення платежу, бо платіж змінює `Available` |
+| Зобов'язання (список, одне зобов'язання) і його графік | TanStack Query cache (`obligationKeys.list/detail`, `scheduleKeys.detail` під `obligationKeys.all`) | `features/obligations/api.ts`, `features/schedules/api.ts` | Server state. `staleTime: 0` для сторінки зобов'язання: графік змінюється у фоні (успішний платіж його обрізає), тож відкриття сторінки завжди перепитує сервер. Відповідь мутацій графіка кладеться в кеш (`setQueryData`) |
+| Частина, відкрита в діалозі редагування | `useState` у `ScheduleSection` | `ScheduleSection.tsx` | Локальний UI-стан |
+| Поля форми графіка й редагування частини | React Hook Form | `CreateScheduleForm.tsx`, `EditInstalmentDialog.tsx` | Серверні коди (`not_a_business_day`, `schedule_exceeds_outstanding`…) мапляться на поля |
+| `Idempotency-Key` графіка | `useState(() => crypto.randomUUID())` у `CreateScheduleForm` | `CreateScheduleForm.tsx` | Один ключ на форму; після невідомого результату форма заморожена, лишається «Retry» з тим самим ключем |
 | Список партнерів і операторів | TanStack Query cache, `staleTime: Infinity` | `identity/useIdentities.ts` | Майже не змінюється, тому повторно не завантажується |
 | Стан API (`/health/ready`) | TanStack Query, `refetchInterval` 15 с | `features/system/useApiHealth.ts` | Періодичне опитування — це server state |
 | Налаштування й лічильники симуляції провайдера | TanStack Query (`['simulation']`, не партнерський), `refetchInterval` 2 с | `features/simulation/api.ts` | Глобальний server state провайдера; відповідь PUT/reset кладеться в кеш через `setQueryData` |
@@ -40,6 +44,8 @@ paymentKeys.list(partner, filters)  // ['payments', 'acme', 'list', {status, sea
 paymentKeys.stats(partner)          // ['payments', 'acme', 'stats']
 paymentKeys.detail(partner, id)     // ['payments', 'acme', 'detail', id]
 obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
+obligationKeys.detail(partner, id)  // ['obligations', 'acme', 'detail', id]
+scheduleKeys.detail(partner, id)    // ['obligations', 'acme', 'schedule', id] ← під obligationKeys.all: платіж інвалідує і графік
 ```
 
 - Кожен партнер має свої записи в кеші, тож перемикання партнера ніколи не показує чужі дані.
@@ -65,7 +71,7 @@ obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 3. Інвалідує `paymentKeys.stats(partner)`: змінився Pending.
 4. Інвалідує `obligationKeys.all(partner)`, бо змінився `Available`.
 
-Те саме для refund-у (`useRequestRefund`: списки, detail платежу, stats, зобов'язання) і для фіналу платежу (`usePaymentUntilFinal`: списки та stats). Зобов'язання після **успішного** refund-у інвалідує `useObligationsFollowRefunds`, коли опитування списку бачить refund у `Succeeded`.
+Те саме для refund-у (`useRequestRefund`: списки, detail платежу, stats, зобов'язання) і для фіналу платежу (`usePaymentUntilFinal`: списки, stats і зобов'язання — фінал змінює баланс, а успіх обрізає графік). Зобов'язання після **успішного** refund-у інвалідує `useObligationsFollowRefunds`, коли опитування списку бачить refund у `Succeeded`.
 
 Optimistic update не використовується: статус і баланс визначає сервер (резерв, відповідь провайдера), і вгадувати їх на клієнті означало б показувати неправду.
 

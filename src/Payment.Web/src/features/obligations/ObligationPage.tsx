@@ -1,0 +1,40 @@
+import { Link, useParams } from 'react-router'
+import { ApiError } from '../../api/client'
+import { formatMoney } from '../../format'
+import { ScheduleSection } from '../schedules/ScheduleSection'
+import { useObligation } from './api'
+
+export function ObligationPage() {
+  const id = Number(useParams().id)
+  const obligation = useObligation(id)
+
+  if (obligation.isPending) return <p className="muted">Loading obligation…</p>
+  if (obligation.isError)
+    return (
+      <p role="alert" className="error">
+        {obligation.error instanceof ApiError && obligation.error.status === 404
+          ? 'This obligation does not exist.'
+          : `Could not load the obligation: ${obligation.error.message}`}{' '}
+        <Link to="/obligations">Back to obligations</Link>
+      </p>
+    )
+
+  const o = obligation.data
+  return (
+    <section>
+      <div className="toolbar">
+        <h2>
+          {o.reference} · {o.customerName}
+        </h2>
+        <Link to="/obligations">All obligations</Link>
+      </div>
+      <p className="hint">
+        {o.status === 'PaidOff' ? 'Paid off' : 'Active'} · principal{' '}
+        {formatMoney(o.principalAmount)}, outstanding {formatMoney(o.outstandingAmount)}, reserved{' '}
+        {formatMoney(o.reservedAmount)}, available {formatMoney(o.availableAmount)}
+      </p>
+      <h3>Payment schedule</h3>
+      <ScheduleSection obligationId={o.id} />
+    </section>
+  )
+}

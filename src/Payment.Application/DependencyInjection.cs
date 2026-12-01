@@ -7,6 +7,7 @@ using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Reconciliation;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 
 namespace Payment.Application;
 
@@ -33,6 +34,9 @@ public static class DependencyInjection
         services.AddScoped<PaymentQueries>();
         services.AddScoped<ObligationQueries>();
         services.AddScoped<IdentityQueries>();
+        services.AddScoped<ScheduleQueries>();
+        services.AddScoped<CreateScheduleHandler>();
+        services.AddScoped<ScheduleChanges>();
         return services;
     }
 }

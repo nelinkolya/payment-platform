@@ -367,3 +367,34 @@ label.inline {
   align-items: center;
   gap: 0.5rem;
 }
+
+.status-planned {
+  color: var(--muted);
+}
+
+.status-cancelled,
+.status-removed {
+  opacity: 0.7;
+}
+
+.row-actions {
+  display: flex;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.schedule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 32rem;
+}
+
+fieldset.plain.inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.actions.start {
+  justify-content: flex-start;
+}

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Common;
 using Payment.Application.Persistence;
+using Payment.Domain.Payments;
 
 namespace Payment.Application.Payments;
 
@@ -61,6 +62,16 @@ public sealed class PaymentCompletion(PaymentsDbContext db, ObligationBalances b
             if (result.LedgerEntry is { } entry)
             {
                 db.LedgerEntries.Add(entry);
+            }
+
+            // Less is owed now: the schedule must not plan to collect more than that (early repayment, ADR 0014).
+            // Under the same obligation lock as schedule edits, so neither works on a stale schedule.
+            if (payment.Status == PaymentStatus.Succeeded)
+            {
+                var schedule = await db
+                    .PaymentSchedules.Include(s => s.Instalments)
+                    .SingleOrDefaultAsync(s => s.ObligationId == obligationId, cancellationToken);
+                schedule?.FitTo(obligation.OutstandingAmount, time.GetUtcNow());
             }
 
             await db.SaveChangesAsync(cancellationToken);
