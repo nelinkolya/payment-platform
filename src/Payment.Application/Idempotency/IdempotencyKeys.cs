@@ -22,6 +22,7 @@ public static class IdempotencyKeys
     public const string CreatePaymentOperation = "create-payment";
     public const string RefundPaymentOperation = "refund-payment";
     public const string CreateScheduleOperation = "create-schedule";
+    public const string CreateMandateOperation = "create-mandate";
 
     /// <summary>Returns the key, or throws a 400 with the contract's error code.</summary>
     public static string Validate(string? key)
@@ -69,6 +70,12 @@ public static class IdempotencyKeys
                     $"{obligationId}|{instalmentCount}|{firstDueDate:yyyy-MM-dd}"
                 )
             )
+        );
+
+    /// <summary>SHA-256 of the create-mandate request: obligation and account digits.</summary>
+    public static byte[] CreateMandateFingerprint(int obligationId, string accountLast4) =>
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{obligationId}|{accountLast4}"))
         );
 
     private static bool IsAllowed(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':';

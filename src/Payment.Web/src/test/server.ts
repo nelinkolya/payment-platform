@@ -69,6 +69,10 @@ export function paged<T>(items: T[], page = 1, pageSize = 20, totalCount = items
 export const server = setupServer(
   http.get('/api/identities', () => HttpResponse.json(identities)),
   http.get('/api/obligations', () => HttpResponse.json(paged([obligation]))),
+  // No mandate unless a test says otherwise.
+  http.get('/api/obligations/:id/mandate', () =>
+    HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
+  ),
   http.get('/api/payments/stats', () => HttpResponse.json(emptyStats)),
   http.get('/api/payments', () => HttpResponse.json(paged([makePayment()]))),
   http.get('/health/ready', () => HttpResponse.text('Healthy')),

@@ -32,6 +32,24 @@ public interface IPaymentProviderClient
 
     /// <summary>The provider's refunds for our refund id (merchant reference), oldest first; empty if none.</summary>
     Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Registers a direct-debit mandate under Idempotency-Key = <paramref name="mandateId"/> (ADR 0015).
+    /// Accepted carries the provider's mandate id; Rejected is a definite refusal (e.g. the account was
+    /// rejected); no definite answer throws <see cref="ProviderUnavailableException"/>.
+    /// </summary>
+    Task<ProviderSubmission> RegisterMandateAsync(
+        Guid mandateId,
+        string accountLast4,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
+    /// Revokes the provider's mandate. Idempotent at the provider. Accepted: revoked (now or before);
+    /// Rejected: the provider has no such mandate (nothing to revoke); no answer throws
+    /// <see cref="ProviderUnavailableException"/>.
+    /// </summary>
+    Task<ProviderSubmission> RevokeMandateAsync(string providerMandateId, CancellationToken cancellationToken);
 }
 
 public enum ProviderChargeState

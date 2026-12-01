@@ -103,6 +103,14 @@
   - У фазі 6 перемагає останній запис; перевірка версії (`If-Match`) — фаза 7.
 - **Дострокове погашення.** Успішний платіж обрізає графік з кінця: найпізніша `Planned`-частина зменшується або стає `Removed`, доки сума не влізе в новий `Outstanding`. Платіж у дорозі чи відхилений графік не змінює. Refund графік не подовжує.
 
+## 4.2 Mandate (фаза 6b, ADR 0015)
+
+- **Mandate** — дозвіл клієнта на автоматичні списання за зобов'язанням. Зберігаємо лише останні 4 цифри рахунку (інакше 400 `invalid_account`).
+- **Стани:** `Pending` (реєструється в провайдера) → `Active` | `Failed`; `Active` → `Revoked`. Не більше одного `Pending`/`Active` на зобов'язання (409 `mandate_already_exists`); після `Failed`/`Revoked` можна створити новий. Зобов'язання має бути `Active`.
+- `POST /api/obligations/{id}/mandate` з `Idempotency-Key` і `{ accountLast4 }`. Реєстрація в провайдера йде через outbox, тому відповідь може бути `Pending`. `GET /api/obligations/{id}/mandate` — останній mandate (немає → 404).
+- `POST /api/obligations/{id}/mandate/revoke` — діє одразу; повторне відкликання — 200; `Pending` → 409 `mandate_pending`. Провайдеру повідомляє outbox, `providerRevokedAt` — коли він підтвердив.
+- Запити, що змінюють mandate, потребують `X-Operator-Id`.
+
 ## 5. Partner та Operator
 
 Ідентифікація симулюється заголовками, це **не** production security (див. plan §9).

@@ -334,6 +334,30 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         return await db.PaymentSchedules.CountAsync(s => s.ObligationId == obligationId, Ct);
     }
 
+    /// <summary>POST /api/obligations/{id}/mandate; a fresh Idempotency-Key unless one is given.</summary>
+    protected async Task<HttpResponseMessage> PostMandateAsync(
+        int obligationId,
+        string accountLast4,
+        string? key = null,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/obligations/{obligationId}/mandate")
+        {
+            Content = JsonContent.Create(new { accountLast4 }),
+        };
+        request.Headers.Add("Idempotency-Key", key ?? Guid.NewGuid().ToString());
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>POST /api/obligations/{id}/mandate/revoke.</summary>
+    protected async Task<HttpResponseMessage> RevokeAsync(int obligationId, HttpClient? client = null)
+    {
+        using var own = client is null ? ClientFor() : null;
+        return await (client ?? own!).PostAsync($"/api/obligations/{obligationId}/mandate/revoke", content: null, Ct);
+    }
+
     protected static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)
     {
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));

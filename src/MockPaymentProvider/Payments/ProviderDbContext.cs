@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MockPaymentProvider.Mandates;
 
 namespace MockPaymentProvider.Payments;
 
@@ -8,6 +9,8 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
     public DbSet<ProviderPayment> Payments => Set<ProviderPayment>();
 
     public DbSet<ProviderRefund> Refunds => Set<ProviderRefund>();
+
+    public DbSet<ProviderMandate> Mandates => Set<ProviderMandate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -42,5 +45,15 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
         refund.HasIndex(r => r.MerchantReference);
         refund.HasIndex(r => r.Status);
         refund.Property(r => r.TraceParent).HasMaxLength(100).IsUnicode(false);
+
+        var mandate = modelBuilder.Entity<ProviderMandate>();
+        mandate.ToTable("Mandates");
+        mandate.Property(m => m.Id).ValueGeneratedNever();
+        mandate.Property(m => m.MerchantReference).HasMaxLength(100).IsRequired();
+        mandate.Property(m => m.AccountLast4).HasMaxLength(4).IsFixedLength().IsUnicode(false).IsRequired();
+        mandate.Property(m => m.Status).HasConversion<string>().HasMaxLength(20);
+        mandate.Property(m => m.IdempotencyKey).HasMaxLength(ProviderPayment.MaxIdempotencyKeyLength).IsUnicode(false);
+        mandate.HasIndex(m => m.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
+        mandate.HasIndex(m => m.MerchantReference);
     }
 }

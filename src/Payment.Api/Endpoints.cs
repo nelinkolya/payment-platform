@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Payment.Api.Identity;
 using Payment.Application.Idempotency;
 using Payment.Application.Identities;
+using Payment.Application.Mandates;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Refunds;
@@ -74,6 +75,25 @@ internal static class Endpoints
             "/{id:int}/schedule/instalments/{instalmentId:guid}/cancel",
             (int id, Guid instalmentId, ScheduleChanges changes, CancellationToken ct) =>
                 changes.CancelInstalmentAsync(id, instalmentId, ct)
+        );
+
+        // The obligation's direct-debit mandate (ADR 0015): latest one, create (idempotent), revoke.
+        obligations.MapGet("/{id:int}/mandate", (int id, MandateQueries queries, CancellationToken ct) =>
+            queries.GetByObligationAsync(id, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/mandate",
+            async (
+                int id,
+                CreateMandateCommand command,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                MandateCommands commands,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await commands.CreateAsync(id, command, idempotencyKey, ct), http)
+        );
+        obligations.MapPost("/{id:int}/mandate/revoke", (int id, MandateCommands commands, CancellationToken ct) =>
+            commands.RevokeAsync(id, ct)
         );
 
         var payments = api.MapGroup("/payments").WithTags("Payments");

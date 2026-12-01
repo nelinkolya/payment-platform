@@ -72,7 +72,66 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     public static readonly ResiliencePropertyKey<bool> HadAmbiguousAttempt = new("provider.had-ambiguous-attempt");
 
     public Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken) =>
-        PostAsync(new Uri("payments", UriKind.Relative), paymentId, amount, cancellationToken);
+        PostAsync(new Uri("payments", UriKind.Relative), paymentId, Charge(paymentId, amount), cancellationToken);
+
+    /// <summary>
+    /// A direct-debit mandate (ADR 0015). The same definite-answer rules as a submission, and the same key on
+    /// every attempt (our mandate id), so a lost answer never leaves two mandates at the provider.
+    /// </summary>
+    public Task<ProviderSubmission> RegisterMandateAsync(
+        Guid mandateId,
+        string accountLast4,
+        CancellationToken cancellationToken
+    ) =>
+        PostAsync(
+            new Uri("mandates", UriKind.Relative),
+            mandateId,
+            new MandateRequest(mandateId.ToString(), accountLast4),
+            cancellationToken
+        );
+
+    /// <summary>
+    /// Revocation is idempotent at the provider, so no key is needed. 200 is done; 404 means there is nothing
+    /// to revoke (a definite answer too); anything else is no answer.
+    /// </summary>
+    public async Task<ProviderSubmission> RevokeMandateAsync(
+        string providerMandateId,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            using var response = await http.PostAsync(
+                new Uri($"mandates/{Uri.EscapeDataString(providerMandateId)}/revoke", UriKind.Relative),
+                content: null,
+                cancellationToken
+            );
+            if (response.IsSuccessStatusCode)
+            {
+                return new ProviderSubmission.Accepted(providerMandateId);
+            }
+
+            return response.StatusCode == HttpStatusCode.NotFound
+                ? new ProviderSubmission.Rejected("mandate_not_found")
+                : throw new ProviderUnavailableException(
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Provider returned {(int)response.StatusCode} for a revocation."
+                    )
+                );
+        }
+        catch (Exception ex)
+            when (ex
+                    is HttpRequestException
+                        or BrokenCircuitException
+                        or TimeoutRejectedException
+                        or TaskCanceledException
+                && !cancellationToken.IsCancellationRequested
+            )
+        {
+            throw new ProviderUnavailableException($"Provider revocation failed: {ex.Message}", ex);
+        }
+    }
 
     /// <summary>
     /// A full refund (ADR 0009). The same definite-answer rules as a submission: 202 is accepted, a 4xx other than
@@ -88,17 +147,19 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         PostAsync(
             new Uri($"payments/{Uri.EscapeDataString(providerPaymentId)}/refund", UriKind.Relative),
             refundId,
-            amount,
+            Charge(refundId, amount),
             cancellationToken
         );
 
+    private static SubmitRequest Charge(Guid id, Money amount) => new(id.ToString(), amount.Amount, Money.Currency);
+
     /// <summary>
-    /// POSTs <c>{ merchantReference = id, amount, currency }</c> with <c>Idempotency-Key = id</c> on every attempt.
+    /// POSTs <paramref name="body"/> with <c>Idempotency-Key = id</c> on every attempt.
     /// </summary>
     private async Task<ProviderSubmission> PostAsync(
         Uri path,
         Guid id,
-        Money amount,
+        object body,
         CancellationToken cancellationToken
     )
     {
@@ -111,10 +172,7 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
                 // Buffered, not a streaming JsonContent: the retry pipeline may send this request several
                 // times, and an attempt aborted by a timeout must not leave the body unreadable for the next.
                 Content = new StringContent(
-                    JsonSerializer.Serialize(
-                        new SubmitRequest(id.ToString(), amount.Amount, Money.Currency),
-                        JsonSerializerOptions.Web
-                    ),
+                    JsonSerializer.Serialize(body, body.GetType(), JsonSerializerOptions.Web),
                     Encoding.UTF8,
                     "application/json"
                 ),
@@ -148,10 +206,10 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         {
             if (response.IsSuccessStatusCode)
             {
-                SubmitResponse? body;
+                SubmitResponse? answer;
                 try
                 {
-                    body = await response.Content.ReadFromJsonAsync<SubmitResponse>(cancellationToken);
+                    answer = await response.Content.ReadFromJsonAsync<SubmitResponse>(cancellationToken);
                 }
                 catch (Exception ex) when (ex is System.Text.Json.JsonException or NotSupportedException)
                 {
@@ -159,9 +217,9 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
                     throw new ProviderUnavailableException("Provider returned an unreadable body.", ex);
                 }
 
-                return string.IsNullOrEmpty(body?.Id)
-                    ? throw new ProviderUnavailableException("Provider returned no payment id.")
-                    : new ProviderSubmission.Accepted(body.Id);
+                return string.IsNullOrEmpty(answer?.Id)
+                    ? throw new ProviderUnavailableException("Provider returned no id.")
+                    : new ProviderSubmission.Accepted(answer.Id);
             }
 
             // A 4xx is a definite refusal (no money moved) only if it is the whole story:
@@ -245,6 +303,8 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     );
 
     private sealed record SubmitRequest(string MerchantReference, decimal Amount, string Currency);
+
+    private sealed record MandateRequest(string MerchantReference, string AccountLast4);
 
     private sealed record SubmitResponse(string Id, string Status);
 }
