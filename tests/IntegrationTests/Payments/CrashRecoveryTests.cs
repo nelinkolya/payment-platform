@@ -46,7 +46,9 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         var crash =
             crashPoint == "commit"
                 ? Factory.Commands.CrashAtCommit()
-                : Factory.Commands.CrashBefore(c => c.CommandText.Contains("[LedgerEntries]", StringComparison.Ordinal));
+                : Factory.Commands.CrashBefore(c =>
+                    c.CommandText.Contains("[LedgerEntries]", StringComparison.Ordinal)
+                );
         using (var lost = await SendWebhookAsync(payment, "succeeded"))
         {
             Assert.True(crash.Happened.Task.IsCompleted);
@@ -161,9 +163,12 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         Assert.Equal(Money.FromDecimal(outstanding), (await ReadObligationAsync(obligationId)).OutstandingAmount);
     }
 
-    private async Task<(Guid? ClaimToken, DateTimeOffset? LockedUntil, DateTimeOffset? ProcessedAt, int Attempts)> MessageStateAsync(
-        long messageId
-    )
+    private async Task<(
+        Guid? ClaimToken,
+        DateTimeOffset? LockedUntil,
+        DateTimeOffset? ProcessedAt,
+        int Attempts
+    )> MessageStateAsync(long messageId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
