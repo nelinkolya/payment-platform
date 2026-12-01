@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IObligationBalances, ObligationBalances>();
         services.AddSingleton<IDatabaseErrors, SqlServerDatabaseErrors>();
         services.AddScoped<IOutboxStore, OutboxStore>();
+        services.AddScoped<IPaymentStatistics, PaymentStatistics>();
 
         services.AddSingleton(TimeProvider.System);
 

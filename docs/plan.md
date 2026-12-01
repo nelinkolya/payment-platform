@@ -284,11 +284,13 @@ Timeout не означає Failed: провайдер міг провести �
 
 #### 5.2 Debounce та cancellation
 
-- [ ] Пошук за клієнтом або номером транзакції з debounce 300 ms.
-- [ ] `AbortController`, `AbortSignal`, TanStack Query cancellation.
-- [ ] `CancellationToken` від ASP.NET Core до EF Core.
-- [ ] Race condition між HTTP-відповідями та unmount компонента.
-- [ ] Показати, що скасування HTTP-запиту на створення платежу не скасовує сам платіж.
+- [x] Пошук за клієнтом або номером транзакції з debounce 300 ms.
+- [x] `AbortController`, `AbortSignal`, TanStack Query cancellation.
+- [x] `CancellationToken` від ASP.NET Core до EF Core.
+- [x] Race condition між HTTP-відповідями та unmount компонента.
+- [x] Показати, що скасування HTTP-запиту на створення платежу не скасовує сам платіж.
+
+Фаза 5 розбита на PR: **5a** — пошук, скасування наскрізь і рядок статистики Collected / Pending / Failed ([ADR 0011](adr/0011-cancellation.md), [scenarios/cancellation.md](scenarios/cancellation.md)); **5b** — великі списки на окремій базі (`PaymentDbLarge`), щоб dev-база й тести лишалися малими.
 
 #### 5.3 Великі списки
 
@@ -386,4 +388,10 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 5: React Dashboard — state ownership, debounce і cancellation (`AbortSignal` → `CancellationToken` → EF Core), великі списки. Фаза 4 завершена (4a–4e).
+Фаза 5b: великі списки — генерація 100 000–1 000 000 платежів в окрему базу `PaymentDbLarge`, OFFSET/FETCH проти keyset pagination (індекси, execution plans), infinite scrolling, TanStack Virtual, React.memo; вимірювання «до / після» в `docs/scenarios/`.
+
+Відомі місця, які 5b має виміряти й виправити (з ревʼю 5a):
+- пошук за ім'ям оцінює `LIKE '%…%'` для кожного платежу. Краще спершу знайти клієнтів (мала таблиця), а потім платежі за `ObligationId`;
+- немає індексу на `ProviderPaymentId`;
+- `COUNT` повторює весь план пошуку;
+- статистика (`GROUP BY Status, SUM(Amount)`) не має покривного індексу `(PartnerId, Status) INCLUDE (Amount)` і опитується кожні 2 с, поки є хоч один `Unknown`.

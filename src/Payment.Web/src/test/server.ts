@@ -2,7 +2,7 @@ import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import type { Paged } from '../api/client'
 import type { Obligation } from '../features/obligations/api'
-import type { Payment } from '../features/payments/api'
+import type { Payment, PaymentStats } from '../features/payments/api'
 import type { PartnerIdentity } from '../identity/useIdentities'
 
 export const identities: PartnerIdentity[] = [
@@ -50,6 +50,17 @@ export function makePayment(overrides: Partial<Payment> = {}): Payment {
   }
 }
 
+export const emptyStats: PaymentStats = {
+  collectedAmount: 0,
+  succeededCount: 0,
+  pendingAmount: 0,
+  pendingCount: 0,
+  failedAmount: 0,
+  failedCount: 0,
+  refundedAmount: 0,
+  refundsInFlight: 0,
+}
+
 export function paged<T>(items: T[], page = 1, pageSize = 20, totalCount = items.length): Paged<T> {
   return { items, page, pageSize, totalCount }
 }
@@ -58,6 +69,7 @@ export function paged<T>(items: T[], page = 1, pageSize = 20, totalCount = items
 export const server = setupServer(
   http.get('/api/identities', () => HttpResponse.json(identities)),
   http.get('/api/obligations', () => HttpResponse.json(paged([obligation]))),
+  http.get('/api/payments/stats', () => HttpResponse.json(emptyStats)),
   http.get('/api/payments', () => HttpResponse.json(paged([makePayment()]))),
   http.get('/health/ready', () => HttpResponse.text('Healthy')),
 )

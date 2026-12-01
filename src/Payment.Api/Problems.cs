@@ -32,14 +32,36 @@ internal static class Problems
 }
 
 /// <summary>Maps application and domain exceptions to ProblemDetails.</summary>
-internal sealed class ApplicationExceptionHandler(IProblemDetailsService problemDetails) : IExceptionHandler
+internal sealed partial class ApplicationExceptionHandler(
+    IProblemDetailsService problemDetails,
+    ILogger<ApplicationExceptionHandler> logger
+) : IExceptionHandler
 {
+    /// <summary>nginx's "client closed request": nobody is waiting for this response.</summary>
+    public const int ClientClosedRequest = 499;
+
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
         Exception exception,
         CancellationToken cancellationToken
     )
     {
+        ArgumentNullException.ThrowIfNull(httpContext);
+
+        // The client gave up (a newer search, a closed page). A query cancelled while running in SQL Server
+        // surfaces as a SqlException ("Operation cancelled by user"), not as an OperationCanceledException, so
+        // the framework's own aborted-request handling does not catch it. Whatever the exception: not an error,
+        // nothing to answer (ADR 0011).
+        if (httpContext.RequestAborted.IsCancellationRequested)
+        {
+            var method = httpContext.Request.Method;
+            var path = httpContext.Request.Path.Value ?? "";
+            var kind = exception.GetType().Name;
+            LogAborted(logger, method, path, kind);
+            httpContext.Response.StatusCode = ClientClosedRequest;
+            return true;
+        }
+
         ProblemDetails? problem = exception switch
         {
             RequestValidationException validation => new ValidationProblemDetails(
@@ -101,6 +123,12 @@ internal sealed class ApplicationExceptionHandler(IProblemDetailsService problem
             }
         );
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Debug,
+        Message = "{Method} {Path} was abandoned by the client ({Exception}); its work was cancelled"
+    )]
+    private static partial void LogAborted(ILogger logger, string method, string path, string exception);
 
     private static ProblemDetails Problem(int status, string title, string detail, string code) =>
         new()

@@ -72,6 +72,16 @@
   - Стан: `Requested → Processing | Unknown → Succeeded | Failed`, з тими самими правилами переходів, що й у платежу. Невизначена відповідь — це `Unknown`, а не `Failed`.
   - Платіж лишається `Succeeded`. Успішний refund: `Outstanding += a`, `PaidOff → Active`, ledger `RefundCompensation`.
   - `POST /api/payments/{id}/refund` вимагає `Idempotency-Key`.
+- **Пошук платежів (фаза 5a):** `GET /api/payments?search=`, до 100 символів (більше → 400 `validation_failed`).
+  - Номер транзакції (наш id платежу або id провайдера) збігається точно.
+  - Будь-що інше шукається як фрагмент імені клієнта без урахування регістру; `%`, `_`, `[` трактуються буквально.
+  - Пошук поєднується з фільтром статусу і завжди обмежений партнером.
+- **Статистика (фаза 5a):** `GET /api/payments/stats` по партнеру:
+  - **Collected** — сума `Succeeded`-платежів мінус сума `Succeeded`-refund-ів;
+  - **Pending** — `Reserved`, `Processing`, `Unknown`;
+  - **Failed** — `Failed`.
+
+  Рахує база (`GROUP BY`), не застосунок.
 - **Correlation (ADR 0010):** correlation id — це W3C trace id. Робота, відкладена через outbox або reconciliation, і webhook провайдера продовжують trace запиту, що її спричинив.
 
 ## 5. Partner та Operator

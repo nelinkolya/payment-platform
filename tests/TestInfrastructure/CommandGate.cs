@@ -18,6 +18,10 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
     private readonly ConcurrentDictionary<DbContext, bool> _dead = new(ReferenceEqualityComparer.Instance);
     private Crash? _crash;
     private Crash? _commitCrash;
+    private Hold? _anyContextHold;
+
+    /// <summary>The text of every command EF reports as cancelled (its CancellationToken fired).</summary>
+    public ConcurrentQueue<string> Canceled { get; } = new();
 
     /// <summary>
     /// The next command that <paramref name="matches"/> (on <paramref name="context"/>, or on any context if
@@ -35,14 +39,35 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
     public Crash CrashAtCommit(DbContext? context = null) => _commitCrash = new Crash(null, context);
 
     /// <summary>
-    /// Holds <paramref name="context"/> before the <paramref name="occurrence"/>-th command that
-    /// <paramref name="matches"/>. One hold per context; it fires once.
+    /// Holds <paramref name="context"/> (or any context, if null: e.g. a request's, which a test cannot reach)
+    /// before the <paramref name="occurrence"/>-th command that <paramref name="matches"/>. Fires once. The held
+    /// command continues when the test releases it, or as soon as the command's own CancellationToken fires: it
+    /// then runs with a cancelled token, exactly as a query cancelled by its caller.
     /// </summary>
-    public Hold HoldBefore(DbContext context, Func<DbCommand, bool> matches, int occurrence = 1)
+    public Hold HoldBefore(DbContext? context, Func<DbCommand, bool> matches, int occurrence = 1)
     {
         var hold = new Hold(matches, occurrence);
-        _holds[context] = hold;
+        if (context is null)
+        {
+            _anyContextHold = hold;
+        }
+        else
+        {
+            _holds[context] = hold;
+        }
+
         return hold;
+    }
+
+    public override Task CommandCanceledAsync(
+        DbCommand command,
+        CommandEndEventData eventData,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        Canceled.Enqueue(command.CommandText);
+        return Task.CompletedTask;
     }
 
     public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
@@ -52,7 +77,7 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
         CancellationToken cancellationToken = default
     )
     {
-        await WaitIfHeldAsync(command, eventData);
+        await WaitIfHeldAsync(command, eventData, cancellationToken);
         return result;
     }
 
@@ -63,7 +88,7 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
         CancellationToken cancellationToken = default
     )
     {
-        await WaitIfHeldAsync(command, eventData);
+        await WaitIfHeldAsync(command, eventData, cancellationToken);
         return result;
     }
 
@@ -97,7 +122,11 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
         }
     }
 
-    private async Task WaitIfHeldAsync(DbCommand command, CommandEventData eventData)
+    private async Task WaitIfHeldAsync(
+        DbCommand command,
+        CommandEventData eventData,
+        CancellationToken cancellationToken
+    )
     {
         ThrowIfDead(eventData.Context);
         if (
@@ -116,6 +145,13 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
             throw new SimulatedCrashException();
         }
 
+        if (_anyContextHold is { } any && any.IsDue(command))
+        {
+            Interlocked.CompareExchange(ref _anyContextHold, null, any);
+            await WaitAsync(any, cancellationToken);
+            return;
+        }
+
         if (eventData.Context is not { } context || !_holds.TryGetValue(context, out var hold))
         {
             return;
@@ -124,8 +160,20 @@ public sealed class CommandGate : DbCommandInterceptor, IDbTransactionIntercepto
         if (hold.IsDue(command))
         {
             _holds.TryRemove(context, out _);
-            hold.Reached.TrySetResult();
-            await hold.Release.Task;
+            await WaitAsync(hold, cancellationToken);
+        }
+    }
+
+    private static async Task WaitAsync(Hold hold, CancellationToken cancellationToken)
+    {
+        hold.Reached.TrySetResult();
+        try
+        {
+            await hold.Release.Task.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Let the command run with its cancelled token: the provider cancels it as it would a real one.
         }
     }
 

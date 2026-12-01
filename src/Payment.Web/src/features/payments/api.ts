@@ -71,8 +71,22 @@ export interface Payment {
 
 export interface PaymentFilters {
   status: PaymentStatus | undefined
+  /** Applied search (customer name fragment or transaction number); undefined when empty. */
+  search: string | undefined
   page: number
   pageSize: number
+}
+
+/** GET /api/payments/stats: the partner's totals. */
+export interface PaymentStats {
+  collectedAmount: number
+  succeededCount: number
+  pendingAmount: number
+  pendingCount: number
+  failedAmount: number
+  failedCount: number
+  refundedAmount: number
+  refundsInFlight: number
 }
 
 /**
@@ -86,6 +100,7 @@ export const paymentKeys = {
     [...paymentKeys.lists(partner), filters] as const,
   details: (partner: string) => [...paymentKeys.all(partner), 'detail'] as const,
   detail: (partner: string, id: string) => [...paymentKeys.details(partner), id] as const,
+  stats: (partner: string) => [...paymentKeys.all(partner), 'stats'] as const,
 }
 
 /** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 6). */
@@ -101,6 +116,9 @@ export function usePayments(filters: PaymentFilters) {
         pageSize: String(filters.pageSize),
       })
       if (filters.status) params.set('status', filters.status)
+      if (filters.search) params.set('search', filters.search)
+      // The signal aborts this request when its key is no longer wanted (a newer search, another page, the
+      // page unmounted): the server then cancels the SQL query too (ADR 0011).
       return apiRequest<Paged<Payment>>(`/api/payments?${params}`, { signal })
     },
     enabled: partner !== undefined,
@@ -110,6 +128,21 @@ export function usePayments(filters: PaymentFilters) {
       previousQuery?.queryKey[1] === partner ? previous : undefined,
     refetchInterval: (query) =>
       query.state.data?.items.some(isInFlight) ? IN_FLIGHT_POLL_MS : false,
+  })
+}
+
+/** Totals for the stats row; polled while anything is still in flight, like the list. */
+export function usePaymentStats() {
+  const partner = useIdentityStore((s) => s.identity?.partner)
+  return useQuery({
+    queryKey: paymentKeys.stats(partner ?? ''),
+    queryFn: ({ signal }) => apiRequest<PaymentStats>('/api/payments/stats', { signal }),
+    enabled: partner !== undefined,
+    refetchInterval: (query) =>
+      query.state.data &&
+      (query.state.data.pendingCount > 0 || query.state.data.refundsInFlight > 0)
+        ? IN_FLIGHT_POLL_MS
+        : false,
   })
 }
 
@@ -157,6 +190,7 @@ export function useCreatePayment() {
       // The new payment changes both the payments lists and the obligation balances.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
+        queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
       ])
     },
@@ -188,6 +222,7 @@ export function useRequestRefund() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.detail(partner, refund.paymentId) }),
+        queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
       ])
     },
@@ -238,6 +273,7 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
   useEffect(() => {
     if (!final || !partner) return
     void queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) })
+    void queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) })
     onFinal()
   }, [final, partner, queryClient, onFinal])
 }

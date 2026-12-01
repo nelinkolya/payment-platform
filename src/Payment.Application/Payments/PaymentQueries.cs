@@ -26,10 +26,27 @@ public sealed record PaymentDetails(
 /// <summary>The payment's latest refund, if any (ADR 0009).</summary>
 public sealed record RefundSummary(Guid Id, RefundStatus Status, string? FailureReason);
 
-public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize);
+/// <param name="Search">
+/// A customer name fragment, or a transaction number: our payment id or the provider's payment id.
+/// </param>
+public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize, string? Search = null);
+
+/// <summary>Totals for the dashboard's stats row (spec §4, "Statistics"): what came in, what is open, what failed.</summary>
+/// <param name="CollectedAmount">Succeeded payments minus succeeded refunds.</param>
+/// <param name="RefundsInFlight">Refunds still waiting for the provider: the collected total will change.</param>
+public sealed record PaymentStats(
+    decimal CollectedAmount,
+    int SucceededCount,
+    decimal PendingAmount,
+    int PendingCount,
+    decimal FailedAmount,
+    int FailedCount,
+    decimal RefundedAmount,
+    int RefundsInFlight
+);
 
 /// <summary>Read side of payments, always scoped to the calling partner.</summary>
-public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity identity)
+public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity identity, IPaymentStatistics statistics)
 {
     public async Task<PagedResult<PaymentDetails>> ListAsync(
         ListPaymentsQuery query,
@@ -44,6 +61,8 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
         {
             payments = payments.Where(p => p.Status == status);
         }
+
+        payments = ApplySearch(payments, query.Search);
 
         var total = await payments.CountAsync(cancellationToken);
 
@@ -61,6 +80,90 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
 
         return new PagedResult<PaymentDetails>(items.Select(Map).ToList(), page, pageSize, total);
     }
+
+    /// <summary>The partner's totals by status, in one grouped query each (not by loading payments).</summary>
+    public async Task<PaymentStats> GetStatsAsync(CancellationToken cancellationToken)
+    {
+        var byStatus = await statistics.PaymentTotalsAsync(identity.PartnerId, cancellationToken);
+        var refunds = await statistics.RefundTotalsAsync(identity.PartnerId, cancellationToken);
+
+        StatusTotal Of(IEnumerable<StatusTotal> rows, params string[] statuses) =>
+            rows.Where(r => statuses.Contains(r.Status))
+                .Aggregate(new StatusTotal("", 0, 0m), (a, r) =>
+                    new StatusTotal("", a.Count + r.Count, a.Total + r.Total)
+                );
+
+        var succeeded = Of(byStatus, nameof(PaymentStatus.Succeeded));
+        var pending = Of(
+            byStatus,
+            nameof(PaymentStatus.Reserved),
+            nameof(PaymentStatus.Processing),
+            nameof(PaymentStatus.Unknown)
+        );
+        var failed = Of(byStatus, nameof(PaymentStatus.Failed));
+        var refunded = Of(refunds, nameof(RefundStatus.Succeeded));
+        var refundsInFlight = Of(
+            refunds,
+            nameof(RefundStatus.Requested),
+            nameof(RefundStatus.Processing),
+            nameof(RefundStatus.Unknown)
+        );
+
+        return new PaymentStats(
+            succeeded.Total - refunded.Total,
+            succeeded.Count,
+            pending.Total,
+            pending.Count,
+            failed.Total,
+            failed.Count,
+            refunded.Total,
+            refundsInFlight.Count
+        );
+    }
+
+    /// <summary>
+    /// A transaction number (our payment id, or the provider's) matches exactly; anything else is a customer
+    /// name fragment (LIKE, with the user's % and _ taken literally).
+    /// </summary>
+    private IQueryable<CustomerPayment> ApplySearch(IQueryable<CustomerPayment> payments, string? search)
+    {
+        var term = search?.Trim();
+        if (string.IsNullOrEmpty(term))
+        {
+            return payments;
+        }
+
+        if (term.Length > MaxSearchLength)
+        {
+            throw new RequestValidationException(
+                new Dictionary<string, string[]> { ["search"] = [$"At most {MaxSearchLength} characters."] }
+            );
+        }
+
+        if (Guid.TryParse(term, out var id))
+        {
+            var text = id.ToString("D");
+            return payments.Where(p => p.Id == id || p.ProviderPaymentId == text);
+        }
+
+        var pattern = "%" + EscapeLike(term) + "%";
+        return payments.Where(p =>
+            p.ProviderPaymentId == term
+            || db.Obligations.Any(o =>
+                o.Id == p.ObligationId
+                && db.Customers.Any(c => c.Id == o.CustomerId && EF.Functions.Like(c.FullName, pattern, @"\"))
+            )
+        );
+    }
+
+    public const int MaxSearchLength = 100;
+
+    private static string EscapeLike(string value) =>
+        value
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("%", @"\%", StringComparison.Ordinal)
+            .Replace("_", @"\_", StringComparison.Ordinal)
+            .Replace("[", @"\[", StringComparison.Ordinal);
 
     public async Task<PaymentDetails> GetAsync(Guid id, CancellationToken cancellationToken) =>
         await GetDetailsAsync(db, identity.PartnerId, id, cancellationToken)

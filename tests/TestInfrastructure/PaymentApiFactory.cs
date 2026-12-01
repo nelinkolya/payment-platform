@@ -22,6 +22,9 @@ public sealed class PaymentApiFactory(
     /// <summary>Lets a test stop a DbContext right before a chosen command (deterministic interleavings).</summary>
     public CommandGate Commands { get; } = new();
 
+    /// <summary>What the host logged (all levels), for assertions such as "nothing was logged as an error".</summary>
+    public CapturedLogs Logs { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -38,6 +41,7 @@ public sealed class PaymentApiFactory(
             services.RemoveAll<IPaymentProviderClient>();
             services.AddSingleton<IPaymentProviderClient>(Provider);
             services.ConfigureDbContext<PaymentsDbContext>(options => options.AddInterceptors(Commands));
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
         });
     }
 }
