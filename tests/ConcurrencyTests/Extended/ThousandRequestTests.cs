@@ -63,12 +63,12 @@ public sealed class ThousandRequestTests(SqlServerFixture sqlServer) : ApiTestBa
         Assert.Equal(25m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
     }
 
-    private async Task<int> LivePaymentCountAsync(int obligationId)
+    private async Task<int> PaymentCountAsync(int obligationId, bool includeFailed = false)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.CountAsync(
-            p => p.ObligationId == obligationId && p.Status != PaymentStatus.Failed,
+            p => p.ObligationId == obligationId && (includeFailed || p.Status != PaymentStatus.Failed),
             Ct
         );
     }
