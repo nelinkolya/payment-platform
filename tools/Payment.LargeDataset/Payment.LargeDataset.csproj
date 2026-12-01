@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Phase 5b: fills PaymentDbLarge with 100k-1M payments and measures the app's list queries against it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- DI and configuration, to build the application exactly as the API does (AddInfrastructure / AddApplication). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Payment.Application\Payment.Application.csproj" />
+    <ProjectReference Include="..\..\src\Payment.Infrastructure\Payment.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

@@ -4,6 +4,9 @@ import { paymentStatuses, type PaymentFilters, type PaymentStatus } from './api'
 
 export const PAGE_SIZE = 20
 
+/** Numbered pages (OFFSET) or one long scrolled list (keyset + virtualization), phase 5b. */
+export type PaymentsView = 'pages' | 'scroll'
+
 function parseStatus(value: string | null): PaymentStatus | undefined {
   return paymentStatuses.find((s) => s === value)
 }
@@ -73,5 +76,19 @@ export function usePaymentFilters() {
     [setParams],
   )
 
-  return { filters, setStatus, setSearch, setPage }
+  const view: PaymentsView = params.get('view') === 'scroll' ? 'scroll' : 'pages'
+
+  const setView = useCallback(
+    (next: PaymentsView) =>
+      setParams((prev) => {
+        const params = new URLSearchParams(prev)
+        if (next === 'scroll') params.set('view', 'scroll')
+        else params.delete('view')
+        params.delete('page') // a position in one view means nothing in the other
+        return params
+      }),
+    [setParams],
+  )
+
+  return { filters, setStatus, setSearch, setPage, view, setView }
 }

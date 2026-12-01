@@ -31,6 +31,13 @@ public sealed record RefundSummary(Guid Id, RefundStatus Status, string? Failure
 /// </param>
 public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize, string? Search = null);
 
+/// <param name="Cursor">Opaque: the <c>NextCursor</c> of the previous slice; null for the first one.</param>
+public sealed record ScrollPaymentsQuery(PaymentStatus? Status, string? Search, string? Cursor, int? PageSize);
+
+/// <summary>A slice of a keyset-paginated list (ADR 0012). No total: counting a million rows is the expensive part.</summary>
+/// <param name="NextCursor">Pass it back to get the next slice; null when this is the last one.</param>
+public sealed record CursorPage<T>(IReadOnlyList<T> Items, string? NextCursor);
+
 /// <summary>Totals for the dashboard's stats row (spec §4, "Statistics"): what came in, what is open, what failed.</summary>
 /// <param name="CollectedAmount">Succeeded payments minus succeeded refunds.</param>
 /// <param name="RefundsInFlight">Refunds still waiting for the provider: the collected total will change.</param>
@@ -62,12 +69,13 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
             payments = payments.Where(p => p.Status == status);
         }
 
-        payments = ApplySearch(payments, query.Search);
+        payments = await ApplySearchAsync(payments, query.Search, cancellationToken);
 
         var total = await payments.CountAsync(cancellationToken);
 
-        // OFFSET/FETCH pagination; keyset pagination is compared in phase 5.
-        // Id (UUIDv7) is the unique tie-breaker that makes the order stable.
+        // OFFSET/FETCH: SQL Server still reads every skipped row, so a deep page costs as much as all pages before
+        // it (docs/scenarios/large-lists.md). Kept for numbered pages; long lists use ScrollAsync (keyset).
+        // Id is the unique tie-breaker that makes the order stable.
         var items = await Project(
                 db,
                 payments
@@ -79,6 +87,45 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
             .ToListAsync(cancellationToken);
 
         return new PagedResult<PaymentDetails>(items.Select(Map).ToList(), page, pageSize, total);
+    }
+
+    /// <summary>
+    /// Keyset pagination (ADR 0012): "the next 20 after this (CreatedAt, Id)", an index seek however deep the
+    /// slice. Newest first, the same order as <see cref="ListAsync"/>, with Id as the unique tie-breaker.
+    /// </summary>
+    public async Task<CursorPage<PaymentDetails>> ScrollAsync(
+        ScrollPaymentsQuery query,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var (_, pageSize) = Paging.Normalize(1, query.PageSize);
+        PaymentCursor? after = query.Cursor is null ? null : PaymentCursor.Decode(query.Cursor);
+
+        var payments = db.Payments.AsNoTracking().Where(p => p.PartnerId == identity.PartnerId);
+        if (query.Status is { } status)
+        {
+            payments = payments.Where(p => p.Status == status);
+        }
+
+        payments = await ApplySearchAsync(payments, query.Search, cancellationToken);
+        if (after is { } cursor)
+        {
+            payments = payments.Where(p =>
+                p.CreatedAt < cursor.CreatedAt || (p.CreatedAt == cursor.CreatedAt && p.Id.CompareTo(cursor.Id) < 0)
+            );
+        }
+
+        // One more than asked: whether there is a next slice, without counting.
+        var rows = await Project(
+                db,
+                payments.OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Take(pageSize + 1)
+            )
+            .ToListAsync(cancellationToken);
+
+        var items = rows.Take(pageSize).Select(Map).ToList();
+        var next = rows.Count > pageSize ? PaymentCursor.Encode(items[^1].CreatedAt, items[^1].Id) : null;
+        return new CursorPage<PaymentDetails>(items, next);
     }
 
     /// <summary>The partner's totals by status, in one grouped query each (not by loading payments).</summary>
@@ -125,7 +172,18 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
     /// A transaction number (our payment id, or the provider's) matches exactly; anything else is a customer
     /// name fragment (LIKE, with the user's % and _ taken literally).
     /// </summary>
-    private IQueryable<CustomerPayment> ApplySearch(IQueryable<CustomerPayment> payments, string? search)
+    /// <remarks>
+    /// Shaped for a large table (docs/scenarios/large-lists.md). A name search first finds the partner's
+    /// matching customers (a small table; LIKE '%x%' cannot use an index, so it must not run once per payment),
+    /// then their payments through the obligation index; no matching customer, no payment query at all. A
+    /// transaction number is two index seeks (primary key; (PartnerId, ProviderPaymentId)) rather than one OR
+    /// that scans.
+    /// </remarks>
+    private async Task<IQueryable<CustomerPayment>> ApplySearchAsync(
+        IQueryable<CustomerPayment> payments,
+        string? search,
+        CancellationToken cancellationToken
+    )
     {
         var term = search?.Trim();
         if (string.IsNullOrEmpty(term))
@@ -143,16 +201,22 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
         if (Guid.TryParse(term, out var id))
         {
             var text = id.ToString("D");
-            return payments.Where(p => p.Id == id || p.ProviderPaymentId == text);
+            return payments.Where(p => p.Id == id).Union(payments.Where(p => p.ProviderPaymentId == text));
         }
 
         var pattern = "%" + EscapeLike(term) + "%";
+        var partnerId = identity.PartnerId;
+        var customerIds = await db
+            .Customers.Where(c => c.PartnerId == partnerId && EF.Functions.Like(c.FullName, pattern, @"\"))
+            .Select(c => c.Id)
+            .ToListAsync(cancellationToken);
+        if (customerIds.Count == 0)
+        {
+            return payments.Where(_ => false);
+        }
+
         return payments.Where(p =>
-            p.ProviderPaymentId == term
-            || db.Obligations.Any(o =>
-                o.Id == p.ObligationId
-                && db.Customers.Any(c => c.Id == o.CustomerId && EF.Functions.Like(c.FullName, pattern, @"\"))
-            )
+            db.Obligations.Any(o => o.Id == p.ObligationId && customerIds.Contains(o.CustomerId))
         );
     }
 

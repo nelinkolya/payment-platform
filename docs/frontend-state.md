@@ -14,6 +14,9 @@
 | Чернетка налаштувань симуляції | React Hook Form | `SimulationPage.tsx` | Дані з сервера замінюють чернетку лише поки форма не змінена (`isDirty`), щоб опитування не затирало введене |
 | Обраний партнер і оператор | Zustand + `localStorage` | `identity/identityStore.ts` | Глобальний client state; потрібен поза React (fetch-обгортка додає заголовки) і має пережити перезавантаження |
 | Текст у полі пошуку (поки користувач друкує) | `useState` у `SearchBox` | `SearchBox.tsx` | Локальний стан вводу. У URL потрапляє лише після паузи 300 мс (debounce), інакше кожне натискання давало б запит і запис в історії |
+| Режим списку: сторінки чи «Scroll» (`?view=scroll`) | URL search params | `usePaymentFilters.ts` | Посилання відкриває той самий режим. Неактивний режим не завантажується |
+| Довгий список (зрізи за курсором) | TanStack Query `useInfiniteQuery` (`paymentKeys.scroll`) | `usePaymentScroll`, `PaymentScrollList.tsx` | Server state; курсор — `pageParam`, а не стан компонента. Не опитується (фаза 6) |
+| Позиція прокрутки й видиме вікно рядків | TanStack Virtual (DOM-елемент) | `PaymentScrollList.tsx` | Чистий UI-стан віртуалізатора; у React state не копіюється |
 | Застосований пошук (`?q=`) | URL search params | `usePaymentFilters.ts` | Як і фільтр: посилання, reload, back/forward. Поле синхронізується з URL, коли той змінюється ззовні |
 | Статистика Collected / Pending / Failed | TanStack Query (`paymentKeys.stats`), опитування, поки щось у дорозі | `usePaymentStats`, `StatsRow.tsx` | Server state, рахує база (`GROUP BY`); інвалідується після створення платежу, refund-у і фіналу платежу |
 | Платіж, для якого відкрито діалог refund-у | `useState` (лише id) у `PaymentsPage` | `PaymentsPage.tsx` | Сам платіж лишається в кеші запиту, у state — тільки id |

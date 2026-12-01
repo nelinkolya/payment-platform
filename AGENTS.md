@@ -26,6 +26,7 @@ tests/ConcurrencyTests      concurrent HTTP races on real SQL Server (PR pipelin
 tests/TestInfrastructure    shared fixtures: SQL Server container, API host, fake provider, Concurrently.RunAsync
 tests/ProviderTests         the API's real provider client vs the real mock provider on Kestrel (separate: both apps define Program)
 tests/EndToEndTests         Playwright; starts Api, MockPaymentProvider and the web app itself
+tools/Payment.LargeDataset  seeds/measures a separate …Large database (1M payments) for list performance (phase 5b)
 ```
 
 ## Commands
@@ -62,6 +63,7 @@ Tests use Microsoft.Testing.Platform (set in `global.json`): pass the project wi
 - **Tracing (ADR 0010):** the correlation id is the W3C trace id. Work that outlives a request stores `traceparent` (outbox message, provider payment) and continues it with `PaymentTelemetry.StartContinuation`; no custom correlation header.
 - **Background jobs (ADR 0007):** Hangfire in the API process, storage in `HangfireDb`; recurring `reconcile-payments` and `cleanup`. Reconciliation applies the provider's answer as the provider event (same event id) through the inbox handler — never a second path that changes payment state. The one exception is "the provider has no record" → `Failed` through `PaymentCompletion` (ADR 0007 §4), so completion side effects belong in `PaymentCompletion`. Tests set `Hangfire:Enabled=false` and run jobs explicitly.
 - **Cancellation (ADR 0011):** reads pass the request's `CancellationToken` down to EF Core (and the web passes TanStack Query's `signal` to `fetch`). Money-moving operations honour it only until commit; the commit, provider calls and storing the idempotent response use `CancellationToken.None`.
+- **Large lists (ADR 0012):** long lists use keyset pagination (`/api/payments/scroll`, cursor = (CreatedAt, Id), no total); OFFSET only for short numbered pages. Measure list/search query changes with `tools/Payment.LargeDataset` (logical reads), never against the dev or test database.
 - **Time:** `TimeProvider`, never `DateTime.Now`/`UtcNow` directly. Timestamps UTC `datetimeoffset`; business dates `DateOnly` in America/New_York (Jacksonville, FL); working days follow the US Federal Reserve holiday calendar.
 - **Errors:** RFC 9457 ProblemDetails with a stable `code`.
 - **Tests:** every fixed bug gets a regression test in the same PR. Concurrency tests start requests together deterministically (`Barrier` / `TaskCompletionSource`, separate DbContexts or HTTP clients) — never rely on `Task.Delay` to provoke a race. Assert HTTP responses and the final database state.

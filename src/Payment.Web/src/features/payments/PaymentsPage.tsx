@@ -16,11 +16,16 @@ import { CreatePaymentDialog } from './CreatePaymentDialog'
 import { RefundDialog } from './RefundDialog'
 import { SearchBox } from './SearchBox'
 import { StatsRow } from './StatsRow'
+import { PaymentScrollList } from './PaymentScrollList'
 import { usePaymentFilters } from './usePaymentFilters'
 
 export function PaymentsPage() {
-  const { filters, setStatus, setSearch, setPage } = usePaymentFilters()
-  const { data, isPending, isError, error, isPlaceholderData } = usePayments(filters)
+  const { filters, setStatus, setSearch, setPage, view, setView } = usePaymentFilters()
+  // Only the view on screen loads: numbered pages (OFFSET, with a total) or the scrolled list (keyset).
+  const { data, isPending, isError, error, isPlaceholderData } = usePayments(
+    filters,
+    view === 'pages',
+  )
   // Dialog visibility is local UI state: no other component cares about it.
   const [creating, setCreating] = useState(false)
   // Payments created here that are not final yet; each is followed until it settles.
@@ -72,6 +77,14 @@ export function PaymentsPage() {
             ))}
           </select>
         </label>
+        <div className="view-toggle" role="group" aria-label="View">
+          <button type="button" aria-pressed={view === 'pages'} onClick={() => setView('pages')}>
+            Pages
+          </button>
+          <button type="button" aria-pressed={view === 'scroll'} onClick={() => setView('scroll')}>
+            Scroll
+          </button>
+        </div>
         <button type="button" className="primary" onClick={() => setCreating(true)}>
           {unresolved ? 'Resume payment' : 'New payment'}
         </button>
@@ -86,7 +99,9 @@ export function PaymentsPage() {
         </p>
       )}
 
-      {isPending ? (
+      {view === 'scroll' ? (
+        <PaymentScrollList filters={{ status: filters.status, search: filters.search }} />
+      ) : isPending ? (
         <p className="muted">Loading payments…</p>
       ) : isError ? (
         <p role="alert" className="error">
@@ -151,7 +166,7 @@ export function PaymentsPage() {
         </table>
       )}
 
-      {data && data.totalCount > 0 && (
+      {view === 'pages' && data && data.totalCount > 0 && (
         <nav className="pager" aria-label="Pagination">
           <button
             type="button"

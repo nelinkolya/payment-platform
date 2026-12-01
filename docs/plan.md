@@ -296,14 +296,14 @@ Timeout не означає Failed: провайдер міг провести �
 
 Згенерувати 100 000–1 000 000 записів.
 
-| Підхід | Що досліджуємо |
-|---|---|
-| Звичайний render | Кількість DOM elements |
-| Server-side pagination | Обсяг даних; OFFSET/FETCH |
-| Cursor-based pagination | Keyset pagination та індекси |
-| Infinite scrolling | UX та завантаження |
-| TanStack Virtual | Віртуалізація DOM |
-| React.memo | Зайві повторні рендери |
+| Підхід | Що досліджуємо | Результат (5b, [scenarios/large-lists.md](scenarios/large-lists.md)) |
+|---|---|---|
+| Звичайний render | Кількість DOM elements | Не будували: 10 000 завантажених рядків = 60 000 елементів у DOM |
+| Server-side pagination | Обсяг даних; OFFSET/FETCH | Сторінка 25 000: 1,6 млн logical reads, 1,2 с; `COUNT` — основна ціна першої сторінки |
+| Cursor-based pagination | Keyset pagination та індекси | ~240 reads на будь-якій глибині; tie-breaker `Id` перевірено тестом |
+| Infinite scrolling | UX та завантаження | `useInfiniteQuery`, зрізи по 100, режим «Scroll» (`?view=scroll`) |
+| TanStack Virtual | Віртуалізація DOM | ≤ 26 рядків у DOM за будь-якої кількості завантажених |
+| React.memo | Зайві повторні рендери | Доданий зріз не перемальовує видимі рядки (тест падає без `memo`) |
 
 Вимірювати час SQL-запитів, execution plans, обсяг відповідей, DOM elements, рендери та responsiveness (React DevTools Profiler, Chrome Performance). Keyset pagination — зі стабільним сортуванням і унікальним tie-breaker. Результати «до / після» — у `docs/scenarios/`.
 
@@ -388,10 +388,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 5b: великі списки — генерація 100 000–1 000 000 платежів в окрему базу `PaymentDbLarge`, OFFSET/FETCH проти keyset pagination (індекси, execution plans), infinite scrolling, TanStack Virtual, React.memo; вимірювання «до / після» в `docs/scenarios/`.
-
-Відомі місця, які 5b має виміряти й виправити (з ревʼю 5a):
-- пошук за ім'ям оцінює `LIKE '%…%'` для кожного платежу. Краще спершу знайти клієнтів (мала таблиця), а потім платежі за `ObligationId`;
-- немає індексу на `ProviderPaymentId`;
-- `COUNT` повторює весь план пошуку;
-- статистика (`GROUP BY Status, SUM(Amount)`) не має покривного індексу `(PartnerId, Status) INCLUDE (Amount)` і опитується кожні 2 с, поки є хоч один `Unknown`.
+Фаза 6: optimistic concurrency (`If-Match` / 412, rowversion) і SignalR для живих оновлень замість опитування (у тому числі довгого списку «Scroll»), reconnect із refetch, Playwright із двома browser contexts. Фаза 5 завершена (5a, 5b; [ADR 0011](adr/0011-cancellation.md), [ADR 0012](adr/0012-large-lists.md)).
