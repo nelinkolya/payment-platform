@@ -5,6 +5,7 @@ using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
 using Payment.Application.Reconciliation;
 using Payment.Domain.Customers;
+using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
@@ -31,6 +32,8 @@ public interface IApplicationDbContext
     DbSet<InboxMessage> InboxMessages { get; }
 
     DbSet<ReconciliationCheck> ReconciliationChecks { get; }
+
+    DbSet<LedgerEntry> LedgerEntries { get; }
 
     ChangeTracker ChangeTracker { get; }
 

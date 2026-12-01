@@ -2,7 +2,7 @@
 
 Окремий сервіс (`src/MockPaymentProvider`, порт 5090, база `ProviderDb`), що імітує зовнішнього платіжного провайдера. Payment API звертається до нього лише через HTTP, а результат отримує webhook-ом.
 
-Стан на фазу 4b. Refund — фаза 4d.
+Стан на фазу 4c. Refund — фаза 4e.
 
 ## `POST /payments`
 

@@ -87,7 +87,7 @@ public sealed class Obligation
     }
 
     /// <summary>A reserved payment succeeded: the debt is reduced and the reservation released.</summary>
-    public void SettleReserved(Money amount)
+    internal void SettleReserved(Money amount)
     {
         EnsureReserved(amount);
         ReservedAmount -= amount;
@@ -100,7 +100,7 @@ public sealed class Obligation
     }
 
     /// <summary>A reserved payment was declined: only the reservation is released.</summary>
-    public void ReleaseReserved(Money amount)
+    internal void ReleaseReserved(Money amount)
     {
         EnsureReserved(amount);
         ReservedAmount -= amount;
