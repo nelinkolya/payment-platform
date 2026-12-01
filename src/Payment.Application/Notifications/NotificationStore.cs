@@ -20,9 +20,10 @@ public sealed class NotificationOptions
 public sealed class NotificationStore(PaymentsDbContext db, TimeProvider time)
 {
     /// <summary>
-    /// Publishes the oldest unpublished notifications with <paramref name="publish"/> (per partner, kinds merged)
-    /// and marks them published, in one transaction. Rows locked by another publisher are skipped (READPAST), so
-    /// two instances never publish the same row; if publishing throws, nothing is marked and they are retried.
+    /// Publishes the oldest unpublished notifications with <paramref name="publish"/> (per partner, kinds merged),
+    /// then marks them. No transaction is held while publishing (that is network I/O): the rows are read without
+    /// locks and marked afterwards only if still unpublished. Two publishers may then both send a row; a hint is
+    /// harmless twice. If publishing throws, nothing is marked and the rows are retried.
     /// </summary>
     /// <returns>How many rows were published.</returns>
     public async Task<int> PublishPendingAsync(
@@ -32,15 +33,17 @@ public sealed class NotificationStore(PaymentsDbContext db, TimeProvider time)
     )
     {
         ArgumentNullException.ThrowIfNull(publish);
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var rows = await db
-            .Notifications.FromSql(
-                $"""
-                SELECT TOP ({batchSize}) * FROM dbo.Notifications WITH (UPDLOCK, READPAST, ROWLOCK)
-                WHERE PublishedAt IS NULL ORDER BY Id
-                """
-            )
-            .AsNoTracking()
+            .Notifications.AsNoTracking()
+            .Where(n => n.PublishedAt == null)
+            .OrderBy(n => n.Id)
+            .Take(batchSize)
+            .Select(n => new
+            {
+                n.Id,
+                n.PartnerId,
+                n.Kinds,
+            })
             .ToListAsync(cancellationToken);
         if (rows.Count == 0)
         {
@@ -55,9 +58,8 @@ public sealed class NotificationStore(PaymentsDbContext db, TimeProvider time)
         var ids = rows.Select(r => r.Id).ToList();
         var now = time.GetUtcNow();
         await db
-            .Notifications.Where(n => ids.Contains(n.Id))
-            .ExecuteUpdateAsync(s => s.SetProperty(n => n.PublishedAt, now), cancellationToken);
-        await transaction.CommitAsync(CancellationToken.None);
+            .Notifications.Where(n => ids.Contains(n.Id) && n.PublishedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.PublishedAt, now), CancellationToken.None);
         return rows.Count;
     }
 }

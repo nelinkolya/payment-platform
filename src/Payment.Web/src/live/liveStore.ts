@@ -14,7 +14,17 @@ export const useLiveStore = create<LiveState>()((set) => ({
   setConnected: (connected) => set({ connected }),
 }))
 
-/** For refetchInterval callbacks: poll only while live updates are not arriving. */
-export function pollUnlessLive(intervalMs: number): number | false {
-  return useLiveStore.getState().connected ? false : intervalMs
+/**
+ * Subscribes the calling query hook to the connection state, so it re-renders when the connection drops or
+ * comes back, and TanStack Query recomputes refetchInterval then. Reading the store without subscribing inside
+ * the refetchInterval callback would keep an interval computed while live (false) after the connection is
+ * gone: no live updates and no polling either.
+ */
+export function useLive(): boolean {
+  return useLiveStore((s) => s.connected)
+}
+
+/** Poll only while live updates are not arriving. */
+export function pollUnless(live: boolean, intervalMs: number): number | false {
+  return live ? false : intervalMs
 }

@@ -62,17 +62,57 @@ public sealed class LiveUpdateTests(SqlServerFixture sqlServer) : ApiTestBase(sq
     }
 
     [Fact]
-    public async Task A_refused_change_publishes_nothing_its_notification_rolled_back_with_it()
+    public async Task A_change_that_rolls_back_takes_its_notification_with_it()
     {
-        var obligationId = await CreateObligationAsync(100m);
+        // A second schedule for one obligation: its notification is added, then the unique index refuses the
+        // insert and the transaction rolls back (409).
+        var obligationId = await CreateObligationAsync(1000m);
+        await CreateScheduleAsync(obligationId, 4, DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(2)));
         await DrainAsync();
         var before = await NotificationCountAsync();
 
-        using var client = ClientFor();
-        using var refused = await PostPaymentAsync(client, obligationId, 500m); // more than is available
+        using var second = await PostScheduleAsync(
+            obligationId,
+            3,
+            DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(2))
+        );
 
-        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         Assert.Equal(before, await NotificationCountAsync());
+    }
+
+    [Fact]
+    public async Task A_status_change_made_by_one_update_is_notified_in_its_own_transaction_or_the_callers()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        Provider.BeUnavailable();
+        var before = await NotificationCountAsync();
+
+        // The dispatcher moves the payment to Unknown (own transaction: the UPDATE and its INSERT).
+        var payment = await CreatePaymentAsync(obligationId, 100m);
+        Assert.Equal(before + 2, await NotificationCountAsync()); // created; moved to Unknown
+
+        // The provider's "processing" event moves it to Processing inside the inbox's transaction.
+        using (var processing = await SendWebhookAsync(payment.Id, "processing"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, processing.StatusCode);
+        }
+
+        Assert.Equal(before + 3, await NotificationCountAsync());
+    }
+
+    [Fact]
+    public async Task A_connection_hears_ready_once_it_has_joined_its_partner()
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = Build("acme");
+        connection.On("ready", () => ready.TrySetResult());
+        await using (connection)
+        {
+            await connection.StartAsync(Ct);
+
+            await ready.Task.WaitAsync(Wait, Ct);
+        }
     }
 
     [Fact]

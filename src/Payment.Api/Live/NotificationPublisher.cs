@@ -7,7 +7,7 @@ namespace Payment.Api.Live;
 /// <summary>
 /// Publishes committed notifications to the partners' dashboards (ADR 0018): the relay of a transactional
 /// outbox whose message is a refetch hint. Polls often (the delay a dashboard sees); a failure leaves the rows
-/// unpublished for the next round.
+/// unpublished for the next round. Sends are bounded by a timeout, so one slow client cannot hold up the rest.
 /// </summary>
 public sealed partial class NotificationPublisher(
     IServiceScopeFactory scopes,
@@ -23,7 +23,9 @@ public sealed partial class NotificationPublisher(
         {
             try
             {
-                await PublishOnceAsync(stoppingToken);
+                // A full batch means more are waiting (a burst: the debit job, a reconciliation sweep): go again
+                // at once instead of adding one poll interval of delay per batch.
+                while (await PublishOnceAsync(stoppingToken) >= options.Value.BatchSize) { }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

@@ -15,6 +15,7 @@ public sealed class NotificationsHub(PaymentsDbContext db) : Hub
 {
     public const string Path = "/hubs/notifications";
     public const string ChangedMethod = "changed";
+    public const string ReadyMethod = "ready";
 
     public static string GroupOf(int partnerId) => $"partner:{partnerId}";
 
@@ -28,12 +29,14 @@ public sealed class NotificationsHub(PaymentsDbContext db) : Hub
             .SingleOrDefaultAsync(Context.ConnectionAborted);
         if (partnerId is null)
         {
-            Context.Abort(); // unknown partner: no group, no hints
-            return;
+            // Ends the connection with an error the client sees: no group, no hints, not "connected".
+            throw new HubException($"Unknown partner '{code}'.");
         }
 
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupOf(partnerId.Value), Context.ConnectionAborted);
         await base.OnConnectedAsync();
+        // Only now can hints reach this connection: the client counts itself live (and catches up) on this.
+        await Clients.Caller.SendAsync(ReadyMethod, Context.ConnectionAborted);
     }
 
     /// <summary>The payload of <see cref="ChangedMethod"/>: the kinds as lower-case names.</summary>

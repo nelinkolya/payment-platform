@@ -19,7 +19,6 @@ public static class RefundStatusChanges
     {
         ArgumentNullException.ThrowIfNull(db);
         var sources = to.AllowedSources();
-        var kinds = (int)ChangeKinds.Payments;
         // With its dashboard notification, in one transaction (ADR 0018).
         return Notifications.Notifications.WithNotificationAsync(
             db,
@@ -32,11 +31,12 @@ public static class RefundStatusChanges
                             .SetProperty(r => r.UpdatedAt, now)
                     ),
             () =>
-                db.Database.ExecuteSqlAsync(
-                    $"""
-                    INSERT INTO dbo.Notifications (PartnerId, Kinds, CreatedAt)
-                    SELECT PartnerId, {kinds}, {now} FROM dbo.Refunds WHERE Id = {refundId}
-                    """
+                Notifications.Notifications.AddForRefundAsync(
+                    db,
+                    refundId,
+                    ChangeKinds.Payments,
+                    now,
+                    CancellationToken.None
                 )
         );
     }

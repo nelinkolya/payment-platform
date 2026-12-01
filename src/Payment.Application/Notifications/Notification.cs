@@ -77,6 +77,26 @@ public static class Notifications
         );
     }
 
+    /// <summary>The same, taking the partner from a refund.</summary>
+    public static Task<int> AddForRefundAsync(
+        PaymentsDbContext db,
+        Guid refundId,
+        ChangeKinds kinds,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var value = (int)kinds;
+        return db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO dbo.Notifications (PartnerId, Kinds, CreatedAt)
+            SELECT PartnerId, {value}, {now} FROM dbo.Refunds WHERE Id = {refundId}
+            """,
+            cancellationToken
+        );
+    }
+
     /// <summary>The same, taking the partner from a mandate.</summary>
     public static Task<int> AddForMandateAsync(
         PaymentsDbContext db,
