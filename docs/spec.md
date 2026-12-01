@@ -141,7 +141,7 @@
 - Окремі бази: `PaymentDb` (застосунок), `ProviderDb` (mock provider), `HangfireDb`. Сервіси не звертаються до таблиць інших баз.
 - Схема змінюється міграціями EF Core. Тести створюють базу з тієї ж моделі.
 - Без `EnableRetryOnFailure`: повторні спроби мають бути явними, інакше вони приховують поведінку, яку досліджує фаза 2.
-- `READ_COMMITTED_SNAPSHOT` для `PaymentDb` і `ProviderDb` **увімкнено** (ADR 0004; для `PaymentDb` — міграцією `ReadCommittedSnapshot`, тож тестові бази працюють з тим самим рівнем ізоляції, що й dev): читання не блокуються записами. Шляхи, що змінюють баланс, на snapshot-читання не покладаються: резервування — атомарний умовний `UPDATE`, завершення платежу — `UPDLOCK` на зобов'язанні. Read → modify → SaveChanges для балансу заборонено ([docs/scenarios/lost-update.md](scenarios/lost-update.md)).
+- `READ_COMMITTED_SNAPSHOT` для `PaymentDb` і `ProviderDb` **увімкнено** (ADR 0004; бази, які створює EF Core 11, отримують його автоматично — і тестові теж, що перевіряє тест; `docker-compose.yml` вмикає його для баз, створених скриптом): читання не блокуються записами. Шляхи, що змінюють баланс, на snapshot-читання не покладаються: резервування — атомарний умовний `UPDATE`, завершення платежу — `UPDLOCK` на зобов'язанні. Read → modify → SaveChanges для балансу заборонено ([docs/scenarios/lost-update.md](scenarios/lost-update.md)).
 - Інваріанти §3 закріплено CHECK-обмеженнями як останню лінію захисту.
 
 ## 8. API: загальні правила

@@ -45,11 +45,21 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
     register,
     handleSubmit,
     setError,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { dueDate: instalment.dueDate, amount: instalment.amount.toFixed(2) },
   })
+
+  // The schedule refreshed while the dialog is open (another operator, a trim): fields the operator has not
+  // touched follow the server, so saving only a new date does not send back an amount that is no longer there.
+  useEffect(() => {
+    reset(
+      { dueDate: instalment.dueDate, amount: instalment.amount.toFixed(2) },
+      { keepDirtyValues: true, keepErrors: true },
+    )
+  }, [instalment.dueDate, instalment.amount, reset])
 
   useEffect(() => {
     const dialog = dialogRef.current

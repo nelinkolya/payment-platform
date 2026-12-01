@@ -11,6 +11,12 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
   // Which instalment the edit dialog is open for: only its id (UI state). The instalment itself is read from
   // the query cache, so a refresh (e.g. after a 409) reaches the open dialog too.
   const [editingId, setEditingId] = useState<string | null>(null)
+  // Gone or no longer editable (trimmed by an early repayment, cancelled elsewhere): the dialog closes, and
+  // the id is forgotten so it cannot reopen by itself later.
+  const editing =
+    schedule.data?.instalments.find((i) => i.id === editingId && i.status === 'Planned') ?? null
+  // Adjusting state while rendering (React's documented pattern), not in an effect: no extra commit.
+  if (editingId !== null && schedule.data && editing === null) setEditingId(null)
 
   if (schedule.isPending) return <p className="muted">Loading schedule…</p>
   if (schedule.isError)
@@ -22,8 +28,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
   if (schedule.data === null) return <CreateScheduleForm obligationId={obligationId} />
 
   const s = schedule.data
-  // Gone or no longer editable (trimmed by an early repayment, cancelled elsewhere): the dialog closes.
-  const editing = s.instalments.find((i) => i.id === editingId && i.status === 'Planned') ?? null
+
   return (
     <>
       <dl className="stats" aria-label="Schedule totals">

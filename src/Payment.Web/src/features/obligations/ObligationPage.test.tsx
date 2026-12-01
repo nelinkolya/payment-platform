@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import type { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/render'
@@ -51,6 +52,8 @@ function answer(schedule: Schedule, init?: ResponseInit) {
   return HttpResponse.json(schedule, init)
 }
 
+let lastQueryClient: QueryClient | null = null
+
 function renderPage(schedule: Schedule | null) {
   state.schedule = schedule
   server.use(
@@ -62,12 +65,12 @@ function renderPage(schedule: Schedule | null) {
     ),
   )
   const user = userEvent.setup()
-  renderInApp(
+  lastQueryClient = renderInApp(
     <Routes>
       <Route path="/obligations/:id" element={<ObligationPage />} />
     </Routes>,
     { url: '/obligations/1' },
-  )
+  ).queryClient
   return user
 }
 
@@ -280,12 +283,12 @@ describe('earliestDueDate', () => {
 })
 
 describe('Obligation page: edge cases', () => {
-  it('says a non-numeric id does not exist instead of loading forever', async () => {
+  it.each(['abc', '1e3', '-1', '0'])('says id %s does not exist instead of loading', async (id) => {
     renderInApp(
       <Routes>
         <Route path="/obligations/:id" element={<ObligationPage />} />
       </Routes>,
-      { url: '/obligations/abc' },
+      { url: `/obligations/${id}` },
     )
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This obligation does not exist.')
@@ -330,5 +333,60 @@ describe('Obligation page: edge cases', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('shows the server’s current schedule after a replayed create, not the old stored answer', async () => {
+    // The server replays the body stored when the key was first used; the schedule was trimmed since.
+    const trimmed = makeSchedule([
+      instalment(1),
+      instalment(2, { amount: 150 }),
+      instalment(3, { status: 'Removed' }),
+    ])
+    server.use(
+      http.post('/api/obligations/1/schedule', () => {
+        state.schedule = trimmed
+        return HttpResponse.json(makeSchedule([instalment(1), instalment(2), instalment(3)]), {
+          status: 201,
+          headers: { 'Idempotent-Replayed': 'true' },
+        })
+      }),
+    )
+    const user = renderPage(null)
+    const form = await fillCreateForm('3', '2027-01-15')
+    await user.click(within(form).getByRole('button', { name: 'Create schedule' }))
+
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await waitFor(() => expect(within(table).getByText('Removed')).toBeInTheDocument())
+    expect(within(table).getByText('$150.00')).toBeInTheDocument()
+  })
+
+  it('an untouched field of the open edit dialog follows a refresh, a touched one stays', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.put('/api/obligations/1/schedule/instalments/inst-2', async ({ request }) => {
+        bodies.push(await request.json())
+        return answer(state.schedule!)
+      }),
+    )
+    const user = renderPage(makeSchedule(fourOf250()))
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2027-02-19' } })
+
+    // Another operator lowered the amount meanwhile; the page refetches.
+    state.schedule = makeSchedule([
+      instalment(1),
+      instalment(2, { amount: 120 }),
+      instalment(3),
+      instalment(4),
+    ])
+    await lastQueryClient!.invalidateQueries()
+    await waitFor(() => expect(within(dialog).getByLabelText('Amount (USD)')).toHaveValue('120.00'))
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(bodies).toEqual([{ dueDate: '2027-02-19', amount: 120 }]))
   })
 })
