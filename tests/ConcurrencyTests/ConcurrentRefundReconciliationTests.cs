@@ -74,7 +74,8 @@ public sealed class ConcurrentRefundReconciliationTests(SqlServerFixture sqlServ
         var hold = Factory.Commands.HoldBefore(
             dispatchScope.ServiceProvider.GetRequiredService<PaymentsDbContext>(),
             c => c.CommandText.Contains("UPDATE [", StringComparison.Ordinal),
-            occurrence: 2
+            // 1: "sent" recorded before the provider call (ADR 0016); 2: status; 3: closing the message.
+            occurrence: 3
         );
         var dispatch = dispatchScope
             .ServiceProvider.GetRequiredService<OutboxDispatcher>()
