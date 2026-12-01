@@ -190,7 +190,9 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
                     is HttpRequestException
                         or BrokenCircuitException
                         or TimeoutRejectedException
+                        or TaskCanceledException
                         or System.Text.Json.JsonException
+                        or NotSupportedException
                 && !cancellationToken.IsCancellationRequested
             )
         {

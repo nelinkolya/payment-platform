@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130224853_ReconciliationChecks";
+    public override string LastMigrationId => "20261201152858_CleanupIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -127,6 +127,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("PaymentId");
 
+                b.HasIndex("ReceivedAt");
+
                 b.ToTable("InboxMessages");
             });
 
@@ -176,6 +178,10 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("[ProcessedAt] IS NULL");
 
                 b.HasIndex("PaymentId");
+
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("IX_OutboxMessages_Processed")
+                    .HasFilter("[ProcessedAt] IS NOT NULL");
 
                 b.ToTable("OutboxMessages");
             });

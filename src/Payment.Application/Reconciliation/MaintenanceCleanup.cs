@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Idempotency;
+using Payment.Domain.Payments;
 
 namespace Payment.Application.Reconciliation;
 
@@ -21,7 +22,12 @@ public sealed class CleanupOptions
     public TimeSpan InboxRetention { get; set; } = TimeSpan.FromDays(30);
 }
 
-public sealed record CleanupResult(int IdempotencyRecords, int OutboxMessages, int InboxMessages);
+public sealed record CleanupResult(
+    int IdempotencyRecords,
+    int OutboxMessages,
+    int InboxMessages,
+    int ReconciliationChecks
+);
 
 /// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
 public sealed class MaintenanceCleanup(IApplicationDbContext db, IOptions<CleanupOptions> options, TimeProvider time)
@@ -61,6 +67,15 @@ public sealed class MaintenanceCleanup(IApplicationDbContext db, IOptions<Cleanu
             db.InboxMessages.Where(m => m.ReceivedAt <= inboxBefore),
             cancellationToken
         );
-        return new CleanupResult(keys, outbox, inbox);
+        // A final payment is never a reconciliation candidate again: its check row has no further use.
+        var checks = await DeleteInBatchesAsync(
+            db.ReconciliationChecks.Where(c =>
+                db.Payments.Any(p =>
+                    p.Id == c.PaymentId && (p.Status == PaymentStatus.Succeeded || p.Status == PaymentStatus.Failed)
+                )
+            ),
+            cancellationToken
+        );
+        return new CleanupResult(keys, outbox, inbox, checks);
     }
 }

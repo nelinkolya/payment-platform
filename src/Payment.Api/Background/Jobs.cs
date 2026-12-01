@@ -17,8 +17,8 @@ public sealed partial class ReconciliationJob(
 {
     public const string Id = "reconcile-payments";
 
-    // A run is bounded by RunBudget, well inside the schedule; the lock only guards a run that overlaps anyway
-    // (e.g. a manual trigger), and a skipped run is harmless: the next one comes in a minute.
+    // A run ends within RunBudget + one provider timeout, inside the schedule; the lock only guards a run that
+    // overlaps anyway (a manual trigger, a slow database), and a skipped run is harmless: the next comes in a minute.
     [DisableConcurrentExecution(timeoutInSeconds: 5)]
     [AutomaticRetry(Attempts = 0)] // the next scheduled run is the retry
     public async Task<Dictionary<ReconciliationOutcome, int>> RunAsync(CancellationToken cancellationToken)
@@ -75,11 +75,12 @@ public sealed partial class ReconciliationJob(
     private static partial void LogRun(ILogger logger, int count, string outcomes);
 }
 
-/// <summary>Hangfire recurring job: delete expired keys and old outbox / inbox rows.</summary>
+/// <summary>Hangfire recurring job: delete expired keys, old outbox / inbox rows and finished checks.</summary>
 public sealed class CleanupJob(MaintenanceCleanup cleanup)
 {
     public const string Id = "cleanup";
 
     [DisableConcurrentExecution(timeoutInSeconds: 300)]
+    [AutomaticRetry(Attempts = 0)] // no hidden retries: the next daily run is the retry
     public Task<CleanupResult> RunAsync(CancellationToken cancellationToken) => cleanup.RunAsync(cancellationToken);
 }

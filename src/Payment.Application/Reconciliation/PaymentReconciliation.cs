@@ -15,10 +15,10 @@ public sealed class ReconciliationOptions
     public string Schedule { get; set; } = "* * * * *";
 
     /// <summary>
-    /// One run stops starting new checks after this long, so it finishes before the next scheduled run
-    /// (each check can take up to the provider pipeline's total timeout).
+    /// One run stops starting new checks after this long. A check already started can still take up to the
+    /// provider pipeline's total timeout (20 s), so budget + that timeout stays inside the one-minute schedule.
     /// </summary>
-    public TimeSpan RunBudget { get; set; } = TimeSpan.FromSeconds(40);
+    public TimeSpan RunBudget { get; set; } = TimeSpan.FromSeconds(35);
 
     /// <summary>An Unknown payment is checked once it has been Unknown this long (outbox retries come first).</summary>
     public TimeSpan UnknownAfter { get; set; } = TimeSpan.FromSeconds(30);
@@ -58,8 +58,11 @@ public enum ReconciliationOutcome
     /// <summary>The provider's records are ambiguous (several charges): nothing changed, needs a human.</summary>
     NeedsAttention,
 
-    /// <summary>The provider could not be asked; try again later.</summary>
+    /// <summary>The provider could not be asked; try again after the base delay (no growing backoff).</summary>
     ProviderUnavailable,
+
+    /// <summary>The check itself failed unexpectedly (logged by the job); backs off like an inconclusive check.</summary>
+    Error,
 }
 
 /// <summary>
@@ -82,13 +85,22 @@ public sealed class ReconciliationCheck
 
     public string LastOutcome { get; private set; } = null!;
 
+    /// <summary>
+    /// Backoff grows only while the same inconclusive outcome repeats; a different outcome starts over. An
+    /// unreachable provider is retried after the base delay every time, so the payment converges within a
+    /// run or two once the provider answers again (ADR 0007).
+    /// </summary>
     public void Record(ReconciliationOutcome outcome, DateTimeOffset now, TimeSpan baseDelay, TimeSpan maxDelay)
     {
-        Checks++;
+        var name = outcome.ToString();
+        Checks = name == LastOutcome ? Checks + 1 : 1;
         LastCheckedAt = now;
-        LastOutcome = outcome.ToString();
-        var delay = TimeSpan.FromTicks(Math.Min(baseDelay.Ticks * (1L << Math.Min(Checks - 1, 30)), maxDelay.Ticks));
-        NextCheckAt = now + delay;
+        LastOutcome = name;
+
+        // In double: base × 2^n would overflow long for a large base delay.
+        var growth = outcome == ReconciliationOutcome.ProviderUnavailable ? 1d : Math.Pow(2, Math.Min(Checks - 1, 30));
+        var ticks = Math.Min(baseDelay.Ticks * growth, maxDelay.Ticks);
+        NextCheckAt = now + TimeSpan.FromTicks((long)ticks);
     }
 }
 
@@ -138,13 +150,26 @@ public sealed partial class PaymentReconciliation(
     /// <summary>Checks one payment with the provider and records when to look at it again.</summary>
     public async Task<ReconciliationOutcome> ReconcileAsync(Guid paymentId, CancellationToken cancellationToken)
     {
-        var outcome = await CheckAsync(paymentId, cancellationToken);
+        ReconciliationOutcome outcome;
+        try
+        {
+            outcome = await CheckAsync(paymentId, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Still recorded, so a payment that keeps failing backs off instead of heading every run.
+            await RecordAsync(paymentId, ReconciliationOutcome.Error, CancellationToken.None);
+            throw;
+        }
+
         await RecordAsync(paymentId, outcome, cancellationToken);
         return outcome;
     }
 
     private async Task<ReconciliationOutcome> CheckAsync(Guid paymentId, CancellationToken cancellationToken)
     {
+        // Anything that reached the provider before this moment must be in its answer.
+        var askedAt = time.GetUtcNow();
         IReadOnlyList<ProviderCharge> charges;
         try
         {
@@ -159,7 +184,7 @@ public sealed partial class PaymentReconciliation(
         switch (charges.Count)
         {
             case 0:
-                return await FailIfNeverReceivedAsync(paymentId, cancellationToken);
+                return await FailIfNeverReceivedAsync(paymentId, askedAt, cancellationToken);
 
             case > 1:
                 // Should not happen with idempotent submissions. Any choice could release a reservation the
@@ -201,12 +226,14 @@ public sealed partial class PaymentReconciliation(
     }
 
     /// <summary>
-    /// The provider has no record. Fail the payment only if nothing can still reach the provider: decided
+    /// The provider has no record (as of <paramref name="askedAt"/>). Fail the payment only if nothing can
+    /// still reach the provider: decided
     /// inside one transaction under the obligation's lock, reading the outbox <em>before</em> the payment, so
     /// a submission that is being accepted right now is seen either as still open or as already Processing.
     /// </summary>
     private async Task<ReconciliationOutcome> FailIfNeverReceivedAsync(
         Guid paymentId,
+        DateTimeOffset askedAt,
         CancellationToken cancellationToken
     )
     {
@@ -240,7 +267,16 @@ public sealed partial class PaymentReconciliation(
             .Max();
         var quiet = lastActivity <= time.GetUtcNow() - options.Value.NotFoundFailAfter;
 
-        // Processing means the provider accepted it once: "not found" now is an anomaly, not a failure.
+        // Accepted by the provider before we asked, yet unknown to it: an anomaly, not a failure. Money may
+        // have moved, so the reservation stays and a human looks. (Accepted after we asked is just a lookup
+        // that came too early: the next run sees the charge.)
+        if (payment.Status == PaymentStatus.Processing && payment.UpdatedAt < askedAt)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            LogProcessingNotFound(logger, paymentId);
+            return ReconciliationOutcome.NeedsAttention;
+        }
+
         if (payment.Status is not (PaymentStatus.Unknown or PaymentStatus.Reserved) || !quiet)
         {
             await transaction.RollbackAsync(cancellationToken);
@@ -281,4 +317,10 @@ public sealed partial class PaymentReconciliation(
         Message = "Provider has {Count} charges for payment {PaymentId}; nothing changed, needs attention"
     )]
     private static partial void LogSeveralCharges(ILogger logger, Guid paymentId, int count);
+
+    [LoggerMessage(
+        Level = LogLevel.Critical,
+        Message = "Provider has no record of payment {PaymentId}, which it accepted earlier; nothing changed, needs attention"
+    )]
+    private static partial void LogProcessingNotFound(ILogger logger, Guid paymentId);
 }

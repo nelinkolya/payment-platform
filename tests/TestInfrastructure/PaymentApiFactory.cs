@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
+using Payment.Infrastructure.Persistence;
 
 namespace Payment.TestInfrastructure;
 
@@ -16,6 +18,9 @@ public sealed class PaymentApiFactory(
 ) : WebApplicationFactory<Program>
 {
     public FakePaymentProvider Provider { get; } = new();
+
+    /// <summary>Lets a test stop a DbContext right before a chosen command (deterministic interleavings).</summary>
+    public CommandGate Commands { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -32,6 +37,7 @@ public sealed class PaymentApiFactory(
         {
             services.RemoveAll<IPaymentProviderClient>();
             services.AddSingleton<IPaymentProviderClient>(Provider);
+            services.ConfigureDbContext<PaymentsDbContext>(options => options.AddInterceptors(Commands));
         });
     }
 }

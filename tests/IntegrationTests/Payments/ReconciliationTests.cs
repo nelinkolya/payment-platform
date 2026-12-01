@@ -97,7 +97,8 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
     [Fact]
     public async Task Not_found_while_a_retry_is_being_accepted_never_fails_a_charged_payment()
     {
-        // The race the review found: reconciliation sees "not found" while an outbox retry is in flight.
+        // Reconciliation sees "not found" while an outbox retry is in flight. The exact interleavings (between
+        // reconciliation's two reads, between the dispatcher's two writes) are in ConcurrentReconciliationTests.
         var (obligationId, payment) = await CreateUnknownPaymentAsync(300m);
         var messageId = await ReopenOutboxMessageAsync(payment);
         var held = Provider.HoldNextSubmission();
@@ -113,9 +114,10 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
 
         held.Answer.SetResult(new ProviderSubmission.Accepted(FakePaymentProvider.ProviderIdFor(payment)));
         await dispatch;
-        Provider.Charges.TryRemove(payment, out _); // even if the lookup still says "not found"…
+        Provider.Charges.TryRemove(payment, out _); // the provider accepted it, then "loses" it…
 
-        Assert.Equal(ReconciliationOutcome.Unchanged, await ReconcileAsync(payment)); // …Processing is not failed
+        // …an anomaly, not a failure: nothing changes, it is flagged for a human.
+        Assert.Equal(ReconciliationOutcome.NeedsAttention, await ReconcileAsync(payment));
         Assert.Equal(PaymentStatus.Processing, await StatusOfAsync(payment));
         Assert.Equal(Money.FromDecimal(300m), (await ReadObligationAsync(obligationId)).ReservedAmount);
     }
@@ -206,30 +208,64 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
     }
 
     [Fact]
-    public async Task Cleanup_deletes_expired_completed_keys_and_old_processed_messages_only()
+    public async Task Cleanup_deletes_only_what_has_outlived_its_purpose()
     {
         var obligationId = await CreateObligationAsync(1000m);
-        var done = (await CreatePaymentAsync(obligationId, 10m)).Id;
-        var inProgress = (await CreatePaymentAsync(obligationId, 20m)).Id;
+        var expired = (await CreatePaymentAsync(obligationId, 10m)).Id;
+        var live = (await CreatePaymentAsync(obligationId, 20m)).Id;
+        var inProgress = (await CreatePaymentAsync(obligationId, 30m)).Id;
+        var (_, unknown) = await CreateUnknownPaymentAsync(40m);
+
+        // Keys: an expired completed one goes; an unexpired completed one and an expired in-progress one stay.
         await ExecuteSqlAsync(
-            $"UPDATE dbo.IdempotencyRecords SET ExpiresAt = DATEADD(DAY, -1, SYSUTCDATETIME()) WHERE ResourceId IN ({done}, {inProgress})"
+            $"UPDATE dbo.IdempotencyRecords SET ExpiresAt = DATEADD(DAY, -1, SYSUTCDATETIME()) WHERE ResourceId IN ({expired}, {inProgress})"
         );
         await ExecuteSqlAsync(
             $"UPDATE dbo.IdempotencyRecords SET Status = 'InProgress' WHERE ResourceId = {inProgress}"
         );
+        // Outbox: an old processed message goes, recent ones stay.
         await ExecuteSqlAsync(
-            $"UPDATE dbo.OutboxMessages SET ProcessedAt = DATEADD(DAY, -8, SYSUTCDATETIME()) WHERE PaymentId = {done}"
+            $"UPDATE dbo.OutboxMessages SET ProcessedAt = DATEADD(DAY, -8, SYSUTCDATETIME()) WHERE PaymentId = {expired}"
         );
+        // Inbox: an event past retention goes; a recent one must keep filtering duplicates.
+        using (var old = await SendWebhookAsync(expired, "succeeded"))
+        using (var recent = await SendWebhookAsync(live, "succeeded"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, old.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, recent.StatusCode);
+        }
+        await ExecuteSqlAsync(
+            $"UPDATE dbo.InboxMessages SET ReceivedAt = DATEADD(DAY, -31, SYSUTCDATETIME()) WHERE PaymentId = {expired}"
+        );
+        // Checks: the row of a final payment goes; an Unknown payment keeps its backoff.
+        Provider.LookupUnavailable = true;
+        Assert.Equal(ReconciliationOutcome.ProviderUnavailable, await ReconcileAsync(unknown));
+        Provider.LookupUnavailable = false;
+        Provider.SetCharge(expired, ProviderChargeState.Succeeded);
+        Assert.Equal(ReconciliationOutcome.Unchanged, await ReconcileAsync(expired)); // already Succeeded: a row
 
         await using var scope = Factory.Services.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<CleanupJob>().RunAsync(Ct);
 
         var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
-        Assert.False(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == done, Ct));
+        Assert.False(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == expired, Ct));
+        Assert.True(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == live, Ct)); // not expired yet
         Assert.True(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == inProgress, Ct)); // never expires
-        Assert.False(await db.OutboxMessages.AnyAsync(m => m.PaymentId == done, Ct));
-        Assert.True(await db.OutboxMessages.AnyAsync(m => m.PaymentId == inProgress, Ct)); // too recent
-        Assert.True(result.IdempotencyRecords >= 1 && result.OutboxMessages >= 1);
+        Assert.False(await db.OutboxMessages.AnyAsync(m => m.PaymentId == expired, Ct));
+        Assert.True(await db.OutboxMessages.AnyAsync(m => m.PaymentId == live, Ct)); // too recent
+        Assert.False(await db.InboxMessages.AnyAsync(m => m.PaymentId == expired, Ct));
+        Assert.True(await db.InboxMessages.AnyAsync(m => m.PaymentId == live, Ct)); // still the duplicate filter
+        Assert.False(await db.ReconciliationChecks.AnyAsync(c => c.PaymentId == expired, Ct));
+        Assert.True(await db.ReconciliationChecks.AnyAsync(c => c.PaymentId == unknown, Ct));
+        Assert.True(
+            result
+                is { IdempotencyRecords: >= 1, OutboxMessages: >= 1, InboxMessages: >= 1, ReconciliationChecks: >= 1 }
+        );
+
+        // The recent inbox row still does its job: a redelivery is a duplicate.
+        using var redelivered = await SendWebhookAsync(live, "succeeded");
+        Assert.Equal(HttpStatusCode.NoContent, redelivered.StatusCode);
+        Assert.Equal(1, await InboxCountAsync(live, "payment.succeeded"));
     }
 
     private async Task<(int ObligationId, Guid PaymentId)> CreateUnknownPaymentAsync(decimal amount)
