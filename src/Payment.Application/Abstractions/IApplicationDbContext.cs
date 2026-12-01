@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Reconciliation;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
@@ -28,6 +29,8 @@ public interface IApplicationDbContext
     DbSet<OutboxMessage> OutboxMessages { get; }
 
     DbSet<InboxMessage> InboxMessages { get; }
+
+    DbSet<ReconciliationCheck> ReconciliationChecks { get; }
 
     ChangeTracker ChangeTracker { get; }
 

@@ -19,6 +19,7 @@ builder.Services.AddScoped<Payment.Application.Abstractions.ICurrentIdentity>(sp
 );
 builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
 builder.Services.AddHostedService<OutboxWorker>();
+builder.AddBackgroundJobs();
 
 // Throw binding failures in every environment so they get the same ProblemDetails `code` as other 400s.
 builder.Services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(options =>
@@ -36,6 +37,7 @@ app.UseStatusCodePages();
 
 app.MapDefaultEndpoints();
 app.MapPaymentPlatformApi();
+app.UseBackgroundJobs();
 
 // Local development and tests only: apply EF Core migrations (including seed data) at startup.
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))

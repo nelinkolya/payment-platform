@@ -106,6 +106,7 @@ jobs:
       # Both services create their databases through EF Core migrations on start (Development profile).
       ConnectionStrings__Payments: Server=localhost,1433;Database=PaymentDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
       ConnectionStrings__Provider: Server=localhost,1433;Database=ProviderDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      ConnectionStrings__Hangfire: Server=localhost,1433;Database=HangfireDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
       # No telemetry collector in CI.
       OTEL_EXPORTER_OTLP_ENDPOINT: ""
     steps:

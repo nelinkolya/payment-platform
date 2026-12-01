@@ -20,6 +20,11 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
             .HasFilter("[ProcessedAt] IS NULL")
             .HasDatabaseName("IX_OutboxMessages_Due");
         builder.HasIndex(m => m.PaymentId);
+        // Cleanup deletes processed messages by age: without this every batch would scan the table.
+        builder
+            .HasIndex(m => m.ProcessedAt)
+            .HasFilter("[ProcessedAt] IS NOT NULL")
+            .HasDatabaseName("IX_OutboxMessages_Processed");
     }
 }
 
@@ -38,5 +43,6 @@ public sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMe
         builder.Property(m => m.Type).HasMaxLength(50).IsUnicode(false).IsRequired();
         builder.Property(m => m.Outcome).HasMaxLength(100).IsRequired();
         builder.HasIndex(m => m.PaymentId);
+        builder.HasIndex(m => m.ReceivedAt); // cleanup deletes by age
     }
 }

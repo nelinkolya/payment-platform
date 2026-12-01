@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Customers;
 using Payment.Domain.Obligations;
@@ -30,6 +31,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public DbSet<InboxMessage> InboxMessages => Set<InboxMessage>();
+
+    public DbSet<ReconciliationCheck> ReconciliationChecks => Set<ReconciliationCheck>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

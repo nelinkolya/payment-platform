@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130211038_OutboxClaimToken";
+    public override string LastMigrationId => "20261201152858_CleanupIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -127,6 +127,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("PaymentId");
 
+                b.HasIndex("ReceivedAt");
+
                 b.ToTable("InboxMessages");
             });
 
@@ -177,7 +179,38 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("PaymentId");
 
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("IX_OutboxMessages_Processed")
+                    .HasFilter("[ProcessedAt] IS NOT NULL");
+
                 b.ToTable("OutboxMessages");
+            });
+
+        modelBuilder.Entity("Payment.Application.Reconciliation.ReconciliationCheck", b =>
+            {
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Checks")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("LastCheckedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("LastOutcome")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(30)");
+
+                b.Property<DateTimeOffset>("NextCheckAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("PaymentId");
+
+                b.HasIndex("NextCheckAt");
+
+                b.ToTable("ReconciliationChecks");
             });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>
@@ -501,6 +534,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Application.Reconciliation.ReconciliationCheck", b =>
+            {
+                b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
+                    .WithOne()
+                    .HasForeignKey("Payment.Application.Reconciliation.ReconciliationCheck", "PaymentId")
+                    .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
 
