@@ -6,9 +6,18 @@ import { ScheduleSection } from '../schedules/ScheduleSection'
 import { useObligation } from './api'
 
 export function ObligationPage() {
-  const id = Number(useParams().id)
+  const param = useParams().id ?? ''
+  // Only a plain positive integer is an id: Number() would also accept '1e3', ' 1 ' or '-1'.
+  const id = /^[1-9]\d*$/.test(param) ? Number(param) : Number.NaN
   const obligation = useObligation(id)
 
+  // Not a number (e.g. /obligations/abc): the query never runs, so "loading" would show forever.
+  if (!Number.isInteger(id))
+    return (
+      <p role="alert" className="error">
+        This obligation does not exist. <Link to="/obligations">Back to obligations</Link>
+      </p>
+    )
   if (obligation.isPending) return <p className="muted">Loading obligation…</p>
   if (obligation.isError)
     return (

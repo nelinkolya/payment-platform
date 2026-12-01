@@ -59,17 +59,23 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         }
         catch (Exception ex)
         {
-            // Rare NullReferenceException while stopping the host under heavy parallel load (open issue,
-            // docs/scenarios/outbox-inbox.md). Still a failure, but with the whole chain, including
-            // AggregateException inner exceptions from hosted services, so the source can be found.
+            // Any failure while stopping the host, with the whole chain (including AggregateException inner
+            // exceptions from hosted services). The former "rare NRE" here came from clients created
+            // concurrently; see PaymentApiFactory.CreateClient.
             throw new InvalidOperationException("Stopping the test host failed: " + ex, ex);
         }
     }
 
+    /// <summary>
+    /// A client with no identity headers (e.g. the provider's webhooks). Safe from any thread: the factory's
+    /// CreateClient is (see PaymentApiFactory).
+    /// </summary>
+    protected HttpClient NewClient() => Factory.CreateClient();
+
     /// <summary>A client acting as a partner (and optionally an operator) via the spec §5 headers.</summary>
     protected HttpClient ClientFor(string? partner = "acme", string? @operator = "alice")
     {
-        var client = Factory.CreateClient();
+        var client = NewClient();
         if (partner is not null)
         {
             client.DefaultRequestHeaders.Add("X-Partner-Id", partner);
@@ -208,7 +214,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         string? eventId = null
     )
     {
-        using var client = Factory.CreateClient();
+        using var client = NewClient();
         return await client.PostAsJsonAsync(
             "/api/webhooks/provider",
             new
@@ -237,7 +243,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
     )
     {
         var type = "payment." + status;
-        using var client = Factory.CreateClient();
+        using var client = NewClient();
         return await client.PostAsJsonAsync(
             "/api/webhooks/provider",
             new

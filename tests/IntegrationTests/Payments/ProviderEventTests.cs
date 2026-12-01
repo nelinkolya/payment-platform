@@ -79,7 +79,7 @@ public sealed class ProviderEventTests(SqlServerFixture sqlServer) : ApiTestBase
     {
         var obligationId = await CreateObligationAsync(1000m);
         var payment = await CreatePaymentAsync(obligationId, 10m);
-        using var client = Factory.CreateClient();
+        using var client = NewClient();
 
         using var response = await client.PostAsJsonAsync(
             "/api/webhooks/provider",

@@ -45,11 +45,50 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
     register,
     handleSubmit,
     setError,
+    reset,
+    getFieldState,
+    getValues,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { dueDate: instalment.dueDate, amount: instalment.amount.toFixed(2) },
   })
+
+  // The schedule refreshed while the dialog is open (another operator, a trim): fields still at their original
+  // value ("clean" in React Hook Form terms) follow the server, so saving only a new date does not send back
+  // an amount that is no longer there; an error on such a field no longer describes it and goes too.
+  useEffect(() => {
+    const values = { dueDate: instalment.dueDate, amount: instalment.amount.toFixed(2) }
+    const before = getValues()
+    reset(values, { keepDirtyValues: true, keepErrors: true })
+    let outdated = false
+    for (const name of ['dueDate', 'amount'] as const) {
+      if (
+        !getFieldState(name).isDirty &&
+        before[name] !== values[name] &&
+        getFieldState(name).error
+      ) {
+        clearErrors(name)
+        outdated = true
+      }
+    }
+    // The refusal was about values that are no longer there: say what happened instead of hiding it.
+    if (outdated) {
+      setError('root', {
+        message:
+          'The instalment changed meanwhile (another operator or a payment). Check the values and save again.',
+      })
+    }
+  }, [
+    instalment.dueDate,
+    instalment.amount,
+    reset,
+    getFieldState,
+    getValues,
+    clearErrors,
+    setError,
+  ])
 
   useEffect(() => {
     const dialog = dialogRef.current
