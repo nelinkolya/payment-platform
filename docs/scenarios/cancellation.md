@@ -18,7 +18,7 @@ And one thing must *not* happen: a user who closes the tab while a payment is be
 | Input | Local state; applied to the URL (`?q=`) only after a 300 ms pause, and the history entry is replaced, not added |
 | TanStack Query | The search is part of the query key. A key that loses its observer (a newer search, unmount) has its request aborted through the `AbortSignal` passed to `fetch` |
 | Race | Each key has its own cache entry, so an old response can only ever fill the old key's entry. The race is impossible by construction; no "ignore stale response" code is needed |
-| ASP.NET Core | A client abort fires `HttpContext.RequestAborted`, which is the endpoint's `CancellationToken`. Aborted requests are answered with 499 and not logged as errors |
+| ASP.NET Core | A client abort fires `HttpContext.RequestAborted`, which is the endpoint's `CancellationToken`. `ApplicationExceptionHandler` answers aborted requests with 499 and logs them at Debug, whatever the exception |
 | EF Core → SqlClient | `ToListAsync(ct)`: SqlClient sends an attention signal, and SQL Server stops the query |
 | Money | The request token counts only until commit. The commit, the provider call and storing the idempotent response use `CancellationToken.None` |
 
@@ -26,15 +26,18 @@ And one thing must *not* happen: a user who closes the tab while a payment is be
 
 **API** (`tests/IntegrationTests/Payments/CancellationTests.cs`):
 
-- **The list query is cancelled in SQL.** A test interceptor (`CommandGate.HoldBefore`) stops the list's SQL command right before it runs, and keeps it there until the command's own `CancellationToken` fires. The test then aborts the HTTP request, and EF Core reports the command as **cancelled**. If the endpoint passes `CancellationToken.None`, the test fails: the token never fires, and the interceptor is released by the test's `finally` instead of hanging.
-- **Cancelling a payment creation does not cancel the payment.** The submission is held at the provider and the client aborts the request. The server still records the provider's answer (`Processing`, reservation held). A retry with the same key returns the **same** payment, and there was one submission.
+- **The token reaches EF.** A test interceptor (`CommandGate.HoldBefore`) stops the list's SQL command right before it runs and keeps it there until the command's own `CancellationToken` fires. The test aborts the HTTP request, and EF Core reports the command as cancelled. If the endpoint passes `CancellationToken.None`, the test fails instead of hanging: the test's `finally` releases the command.
+- **A query running in SQL Server is stopped there.** Another session holds a schema lock on `Payments`, so the list query really starts and waits inside SQL Server. A row lock would not do: with `READ_COMMITTED_SNAPSHOT` readers don't wait for writers. When the client aborts, the request disappears from `sys.dm_exec_requests`.
+- **What the review found.** SqlClient reports a query stopped mid-flight as a `SqlException` ("Operation cancelled by user"), not an `OperationCanceledException`. The framework's own aborted-request handling missed it, and it was logged as an unhandled error with a 500. The test failed on exactly that until `ApplicationExceptionHandler` learned to check `RequestAborted`.
+- **After the commit, nothing is cancelled.** A payment creation is aborted exactly after its commit, at the dispatcher's claim of the outbox message. The server still submits it (`Processing`) and stores the idempotent response, and the retry gets exactly the stored 201 for the same payment. If the inline dispatch is given the request's token, the test fails. The same holds for a refund.
+- **Before the commit, everything rolls back.** If the client aborts at the reservation, there is no payment, no key, no reservation and nothing at the provider, and a retry with the same key creates the payment.
 
 **Web** (`PaymentSearch.test.tsx`, MSW records every request and whether it was aborted):
 
 | Test | Shows |
 |---|---|
 | Typing "lopez" without a pause | Requests: initial + one for "lopez"; `?q=lopez` in the URL. With the debounce set to 0 the test fails |
-| "car", pause, then "carter"; the server answers "car" slowly | The "car" request is **aborted**, only "carter" results are shown, and the slow answer never appears |
+| "car", pause, then "carter"; the server answers "car" only after "carter" is on screen | The "car" request is **aborted**, its late answer never appears, "carter" stays |
 | Unmount while the list loads | The request is aborted |
 | `/payments?q=maria&status=Succeeded` | The box shows "maria", and one request is sent with that search |
 | Clearing the box | Back to all payments, from page 1 |

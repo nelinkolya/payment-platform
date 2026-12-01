@@ -31,7 +31,7 @@ public sealed record RefundSummary(Guid Id, RefundStatus Status, string? Failure
 /// </param>
 public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize, string? Search = null);
 
-/// <summary>Totals for the dashboard's stats row (spec §4): what came in, what is still open, what failed.</summary>
+/// <summary>Totals for the dashboard's stats row (spec §4, "Statistics"): what came in, what is open, what failed.</summary>
 /// <param name="CollectedAmount">Succeeded payments minus succeeded refunds.</param>
 /// <param name="RefundsInFlight">Refunds still waiting for the provider: the collected total will change.</param>
 public sealed record PaymentStats(

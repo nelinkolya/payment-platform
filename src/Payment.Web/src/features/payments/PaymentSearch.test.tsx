@@ -44,8 +44,11 @@ describe('Search with debounce and cancellation', () => {
   })
 
   it('aborts the request for a search that is no longer wanted, and shows only the newest', async () => {
+    // The older search answers only when the test says so: after the newer one is on screen.
+    let answerCar!: () => void
+    const carAnswered = new Promise<void>((resolve) => (answerCar = resolve))
     const seen = recordListRequests(async (search) => {
-      if (search === 'car') await delay(1_000) // the older search answers last…
+      if (search === 'car') await carAnswered
       return HttpResponse.json(rowsFor(search))
     })
     const user = userEvent.setup()
@@ -59,9 +62,11 @@ describe('Search with debounce and cancellation', () => {
 
     expect(await screen.findByText('Customer for carter')).toBeInTheDocument()
     const older = seen.find((s) => s.search === 'car')!
-    expect(older.aborted()).toBe(true) // …but was aborted, so it can never overwrite the newer result
-    await new Promise((resolve) => setTimeout(resolve, 1_100))
+    expect(older.aborted()).toBe(true) // …it was aborted, so it can never overwrite the newer result
+    answerCar()
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(screen.queryByText('Customer for car')).not.toBeInTheDocument()
+    expect(screen.getByText('Customer for carter')).toBeInTheDocument()
   })
 
   it('aborts an in-flight request when the page unmounts', async () => {
@@ -139,5 +144,23 @@ describe('Stats row', () => {
     expect(screen.getByText('Failed', { selector: 'dt' }).closest('.stat')).toHaveTextContent(
       '$200.00',
     )
+  })
+
+  it('says when the totals are unavailable and offers a retry', async () => {
+    let fail = true
+    server.use(
+      http.get('/api/payments/stats', () =>
+        fail
+          ? HttpResponse.json({ title: 'Oops' }, { status: 500 })
+          : HttpResponse.json(emptyStats),
+      ),
+    )
+    const user = userEvent.setup()
+    renderInApp(<PaymentsPage />)
+
+    expect(await screen.findByText(/Totals are unavailable/)).toBeInTheDocument()
+    fail = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Collected', { selector: 'dt' })).toBeInTheDocument()
   })
 })

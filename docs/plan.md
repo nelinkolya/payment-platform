@@ -389,3 +389,9 @@ Timeout не означає Failed: провайдер міг провести �
 ## 10. Наступний крок
 
 Фаза 5b: великі списки — генерація 100 000–1 000 000 платежів в окрему базу `PaymentDbLarge`, OFFSET/FETCH проти keyset pagination (індекси, execution plans), infinite scrolling, TanStack Virtual, React.memo; вимірювання «до / після» в `docs/scenarios/`.
+
+Відомі місця, які 5b має виміряти й виправити (з ревʼю 5a):
+- пошук за ім'ям оцінює `LIKE '%…%'` для кожного платежу. Краще спершу знайти клієнтів (мала таблиця), а потім платежі за `ObligationId`;
+- немає індексу на `ProviderPaymentId`;
+- `COUNT` повторює весь план пошуку;
+- статистика (`GROUP BY Status, SUM(Amount)`) не має покривного індексу `(PartnerId, Status) INCLUDE (Amount)` і опитується кожні 2 с, поки є хоч один `Unknown`.

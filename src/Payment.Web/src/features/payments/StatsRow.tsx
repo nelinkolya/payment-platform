@@ -6,9 +6,20 @@ import { usePaymentStats } from './api'
  * cached by TanStack Query, polled while something is in flight and invalidated after mutations.
  */
 export function StatsRow() {
-  const { data, isPending, isError } = usePaymentStats()
+  const { data, isPending, isError, refetch } = usePaymentStats()
 
-  if (isPending || isError) {
+  if (isError) {
+    return (
+      <p role="status" className="stats muted">
+        Totals are unavailable right now.{' '}
+        <button type="button" onClick={() => void refetch()}>
+          Retry
+        </button>
+      </p>
+    )
+  }
+
+  if (isPending) {
     return (
       <dl className="stats" aria-busy={isPending}>
         <Stat label="Collected" value="…" />

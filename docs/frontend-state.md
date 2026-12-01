@@ -48,6 +48,7 @@ obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 |---|---|---|
 | `staleTime: 30 s` за замовчуванням | `api/queryClient.ts` | Не перезапитувати при кожному монтуванні |
 | `refetchOnWindowFocus` | там само | Повернувся у вкладку — бачиш свіжі дані |
+| `refetchInterval` 2 с, поки Pending > 0 або є refund у дорозі | `usePaymentStats` | Статистика оновлюється разом зі списком; у 5b — дешевший інтервал або індекс, щоб не рахувати мільйон рядків кожні 2 с |
 | `refetchInterval` 2 с, поки на сторінці є незавершені платежі | `usePayments` | Статус змінюється після webhook-а без перезавантаження. У фазі 6 це замінить SignalR |
 | Відстеження нового платежу до фіналу | `usePaymentUntilFinal` | Список опитується лише тоді, коли в ньому є «живі» рядки. Платіж, прихований фільтром, інакше ніколи б не оновився |
 
@@ -57,7 +58,10 @@ obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 
 1. Кладе відповідь сервера в detail-кеш: `setQueryData(paymentKeys.detail(...))`.
 2. Інвалідує `paymentKeys.lists(partner)`, тобто всі сторінки й фільтри списку цього партнера.
-3. Інвалідує `obligationKeys.all(partner)`, бо змінився `Available`.
+3. Інвалідує `paymentKeys.stats(partner)`: змінився Pending.
+4. Інвалідує `obligationKeys.all(partner)`, бо змінився `Available`.
+
+Те саме для refund-у (`useRequestRefund`: списки, detail платежу, stats, зобов'язання) і для фіналу платежу (`usePaymentUntilFinal`: списки та stats). Зобов'язання після **успішного** refund-у інвалідує `useObligationsFollowRefunds`, коли опитування списку бачить refund у `Succeeded`.
 
 Optimistic update не використовується: статус і баланс визначає сервер (резерв, відповідь провайдера), і вгадувати їх на клієнті означало б показувати неправду.
 
