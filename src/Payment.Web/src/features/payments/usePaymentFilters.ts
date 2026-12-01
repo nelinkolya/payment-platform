@@ -13,8 +13,11 @@ function parsePage(value: string | null): number {
   return Number.isInteger(page) && page > 0 ? page : 1
 }
 
+/** The longest search the API accepts. */
+export const MAX_SEARCH_LENGTH = 100
+
 /**
- * Applied filters and pagination live in the URL (?status=Failed&page=2): shareable, survive reload,
+ * Applied filters and pagination live in the URL (?status=Failed&q=lopez&page=2): shareable, survive reload,
  * and back/forward work. The URL is the single source of truth; nothing is copied into React state.
  */
 export function usePaymentFilters() {
@@ -23,6 +26,7 @@ export function usePaymentFilters() {
   const filters: PaymentFilters = useMemo(
     () => ({
       status: parseStatus(params.get('status')),
+      search: params.get('q')?.trim().slice(0, MAX_SEARCH_LENGTH) || undefined,
       page: parsePage(params.get('page')),
       pageSize: PAGE_SIZE,
     }),
@@ -41,6 +45,23 @@ export function usePaymentFilters() {
     [setParams],
   )
 
+  /** Applies a search (already debounced by the caller); replaces the history entry instead of adding one. */
+  const setSearch = useCallback(
+    (search: string | undefined) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          const value = search?.trim()
+          if (value) next.set('q', value)
+          else next.delete('q')
+          next.delete('page') // a new search starts from the first page
+          return next
+        },
+        { replace: true },
+      ),
+    [setParams],
+  )
+
   const setPage = useCallback(
     (page: number) =>
       setParams((prev) => {
@@ -52,5 +73,5 @@ export function usePaymentFilters() {
     [setParams],
   )
 
-  return { filters, setStatus, setPage }
+  return { filters, setStatus, setSearch, setPage }
 }

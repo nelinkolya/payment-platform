@@ -14,10 +14,12 @@ import {
 } from './api'
 import { CreatePaymentDialog } from './CreatePaymentDialog'
 import { RefundDialog } from './RefundDialog'
+import { SearchBox } from './SearchBox'
+import { StatsRow } from './StatsRow'
 import { usePaymentFilters } from './usePaymentFilters'
 
 export function PaymentsPage() {
-  const { filters, setStatus, setPage } = usePaymentFilters()
+  const { filters, setStatus, setSearch, setPage } = usePaymentFilters()
   const { data, isPending, isError, error, isPlaceholderData } = usePayments(filters)
   // Dialog visibility is local UI state: no other component cares about it.
   const [creating, setCreating] = useState(false)
@@ -54,6 +56,7 @@ export function PaymentsPage() {
     <section className="payments">
       <div className="toolbar">
         <h2>Payments</h2>
+        <SearchBox applied={filters.search} onSearch={setSearch} />
         <label>
           Status
           <select
@@ -74,6 +77,8 @@ export function PaymentsPage() {
         </button>
       </div>
 
+      <StatsRow />
+
       {unresolved && !creating && (
         <p role="status" className="warning">
           A payment of {formatMoney(Number(unresolved.amount))} has no known outcome yet. Use
@@ -89,7 +94,8 @@ export function PaymentsPage() {
         </p>
       ) : data.items.length === 0 ? (
         <p className="muted">
-          No payments{filters.status ? ` with status ${filters.status}` : ''}.
+          No payments{filters.status ? ` with status ${filters.status}` : ''}
+          {filters.search ? ` matching “${filters.search}”` : ''}.
         </p>
       ) : (
         <table aria-busy={isPlaceholderData}>

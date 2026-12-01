@@ -13,6 +13,11 @@
 | Налаштування й лічильники симуляції провайдера | TanStack Query (`['simulation']`, не партнерський), `refetchInterval` 2 с | `features/simulation/api.ts` | Глобальний server state провайдера; відповідь PUT/reset кладеться в кеш через `setQueryData` |
 | Чернетка налаштувань симуляції | React Hook Form | `SimulationPage.tsx` | Дані з сервера замінюють чернетку лише поки форма не змінена (`isDirty`), щоб опитування не затирало введене |
 | Обраний партнер і оператор | Zustand + `localStorage` | `identity/identityStore.ts` | Глобальний client state; потрібен поза React (fetch-обгортка додає заголовки) і має пережити перезавантаження |
+| Текст у полі пошуку (поки користувач друкує) | `useState` у `SearchBox` | `SearchBox.tsx` | Локальний стан вводу. У URL потрапляє лише після паузи 300 мс (debounce), інакше кожне натискання давало б запит і запис в історії |
+| Застосований пошук (`?q=`) | URL search params | `usePaymentFilters.ts` | Як і фільтр: посилання, reload, back/forward. Поле синхронізується з URL, коли той змінюється ззовні |
+| Статистика Collected / Pending / Failed | TanStack Query (`paymentKeys.stats`), опитування, поки щось у дорозі | `usePaymentStats`, `StatsRow.tsx` | Server state, рахує база (`GROUP BY`); інвалідується після створення платежу, refund-у і фіналу платежу |
+| Платіж, для якого відкрито діалог refund-у | `useState` (лише id) у `PaymentsPage` | `PaymentsPage.tsx` | Сам платіж лишається в кеші запиту, у state — тільки id |
+| Ключі refund-ів із невідомим результатом | `useState` у `PaymentsPage` (мапа платіж → ключ) | `PaymentsPage.tsx` | Переживає закриття діалогу. Ігнорується, щойно рядок показує refund: спроба вже вирішена |
 | Фільтр статусу, номер сторінки | URL search params | `features/payments/usePaymentFilters.ts` | Посилання можна передати, переживає reload, працюють back/forward. URL — єдине джерело правди, у `useState` не копіюється |
 | Діалог відкрито / закрито | `useState` у `PaymentsPage` | `PaymentsPage.tsx` | Локальний UI-стан, нікому більше не потрібен |
 | Поля форми, помилки валідації | React Hook Form | `CreatePaymentDialog.tsx` | Неконтрольовані інпути без перерендеру на кожен символ; серверні помилки (ProblemDetails) мапляться назад на поля |
@@ -28,7 +33,8 @@
 ```ts
 paymentKeys.all(partner)            // ['payments', 'acme']
 paymentKeys.lists(partner)          // ['payments', 'acme', 'list']          ← префікс для invalidation
-paymentKeys.list(partner, filters)  // ['payments', 'acme', 'list', {status, page, pageSize}]
+paymentKeys.list(partner, filters)  // ['payments', 'acme', 'list', {status, search, page, pageSize}]
+paymentKeys.stats(partner)          // ['payments', 'acme', 'stats']
 paymentKeys.detail(partner, id)     // ['payments', 'acme', 'detail', id]
 obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 ```
@@ -54,6 +60,12 @@ obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 3. Інвалідує `obligationKeys.all(partner)`, бо змінився `Available`.
 
 Optimistic update не використовується: статус і баланс визначає сервер (резерв, відповідь провайдера), і вгадувати їх на клієнті означало б показувати неправду.
+
+## Скасування (ADR 0011)
+
+- `queryFn` передає `signal` у `fetch`. Запит, ключ якого більше ніхто не спостерігає (новий пошук, інша сторінка, unmount), TanStack Query скасовує, а сервер скасовує його SQL.
+- Гонка відповідей неможлива за побудовою: відповідь старого пошуку потрапляє лише в запис кешу старого ключа.
+- Мутації, що рухають гроші, `signal` не передають. Обрив з'єднання не скасовує платіж, а повтор іде з тим самим ключем.
 
 ## Помилки
 

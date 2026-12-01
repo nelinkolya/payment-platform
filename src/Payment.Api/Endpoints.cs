@@ -45,11 +45,20 @@ internal static class Endpoints
         );
 
         var payments = api.MapGroup("/payments").WithTags("Payments");
+        // The CancellationToken is HttpContext.RequestAborted: a client that gives up (a new search, a closed
+        // page) cancels the SQL query too (ADR 0011).
         payments.MapGet(
             "/",
-            (PaymentStatus? status, int? page, int? pageSize, PaymentQueries queries, CancellationToken ct) =>
-                queries.ListAsync(new ListPaymentsQuery(status, page, pageSize), ct)
+            (
+                PaymentStatus? status,
+                int? page,
+                int? pageSize,
+                string? search,
+                PaymentQueries queries,
+                CancellationToken ct
+            ) => queries.ListAsync(new ListPaymentsQuery(status, page, pageSize, search), ct)
         );
+        payments.MapGet("/stats", (PaymentQueries queries, CancellationToken ct) => queries.GetStatsAsync(ct));
         payments
             .MapGet("/{id:guid}", (Guid id, PaymentQueries queries, CancellationToken ct) => queries.GetAsync(id, ct))
             .WithName("GetPayment");

@@ -121,8 +121,19 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         int obligationId,
         decimal amount,
         string currency = "USD"
+    ) => await SendPaymentRequestAsync(client, idempotencyKey, obligationId, amount, currency, Ct);
+
+    /// <summary>POST /api/payments that the caller can abandon with <paramref name="cancellationToken"/>.</summary>
+    protected static async Task<HttpResponseMessage> SendPaymentRequestAsync(
+        HttpClient client,
+        string? idempotencyKey,
+        int obligationId,
+        decimal amount,
+        string currency,
+        CancellationToken cancellationToken
     )
     {
+        ArgumentNullException.ThrowIfNull(client);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/payments")
         {
             Content = JsonContent.Create(
@@ -139,7 +150,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
             request.Headers.Add("Idempotency-Key", idempotencyKey);
         }
 
-        return await client.SendAsync(request, Ct);
+        return await client.SendAsync(request, cancellationToken);
     }
 
     protected async Task<PaymentDetails> CreatePaymentAsync(int obligationId, decimal amount)
