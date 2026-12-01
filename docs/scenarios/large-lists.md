@@ -79,7 +79,7 @@ dotnet run --project tools/Payment.LargeDataset -- reset   --connection "<…>"
 - **Fetching.** The Scroll view is a TanStack `useInfiniteQuery` over `/api/payments/scroll`. The next slice of 100 is requested when the last loaded rows come into view.
 - **Filters.** Search and status work as on numbered pages: they are part of the query key and live in the URL (`?view=scroll&q=…`).
 - **No duplicate queries.** The paged query is disabled while the Scroll view is shown, so no `COUNT` runs for a view that doesn't display it.
-- **Not polled, not refetched on window focus.** Refetching an infinite query refetches every loaded slice. Live updates of long lists come with SignalR in phase 6.
+- **Not polled, not refetched on window focus.** Refetching an infinite query refetches every loaded slice. Live updates of long lists come with SignalR in phase 7.
 - **Found in review.** When a next slice failed, the effect that loads more saw the user still at the end and asked again, forever (two requests per round with `retry: 1`). And the error replaced the whole list. The scroll list also missed the invalidations of the user's own changes, because its key is a sibling of the paged `lists` key.
 
 ## Interview version
