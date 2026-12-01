@@ -26,6 +26,22 @@ public sealed class PaymentApiFactory(
     /// <summary>What the host logged (all levels), for assertions such as "nothing was logged as an error".</summary>
     public CapturedLogs Logs { get; } = new();
 
+    private readonly System.Threading.Lock _clientsLock = new();
+
+    /// <summary>
+    /// Hides <see cref="WebApplicationFactory{TEntryPoint}.CreateClient()"/> with a thread-safe version: the base
+    /// records every client in a plain List that it disposes on shutdown, and clients created from many threads
+    /// at once (concurrency tests) lose entries and leave null holes, so stopping the host throws a
+    /// NullReferenceException (docs/scenarios/outbox-inbox.md).
+    /// </summary>
+    public new HttpClient CreateClient()
+    {
+        lock (_clientsLock)
+        {
+            return base.CreateClient();
+        }
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");

@@ -16,7 +16,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
   const editing =
     schedule.data?.instalments.find((i) => i.id === editingId && i.status === 'Planned') ?? null
   // Adjusting state while rendering (React's documented pattern), not in an effect: no extra commit.
-  if (editingId !== null && schedule.data && editing === null) setEditingId(null)
+  if (editingId !== null && schedule.data !== undefined && editing === null) setEditingId(null)
 
   if (schedule.isPending) return <p className="muted">Loading schedule…</p>
   if (schedule.isError)

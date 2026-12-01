@@ -92,4 +92,4 @@ The cause was in the test harness:
 
 It got more frequent in phase 6, as more helpers created clients inside concurrent lambdas.
 
-`TestHostTests` reproduces it deterministically: 50 rounds of 64 clients created at once. Without the fix the factory records about 2,750 of 3,200 clients, and stopping it throws the NRE. The fix is `ApiTestBase.NewClient`, which creates every client under a lock.
+`TestHostTests` is a stress regression for it: 50 rounds of 64 clients created at once. Without the fix the factory records about 2,750 of 3,200 clients in every run, and stopping it throws the NRE. The fix is in the factories themselves: `PaymentApiFactory` and `ProviderHost` hide `CreateClient` behind a lock, so no caller can bypass it.

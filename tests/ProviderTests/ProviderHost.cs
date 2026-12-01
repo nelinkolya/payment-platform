@@ -60,6 +60,22 @@ public sealed class ProviderHost : WebApplicationFactory<Program>
         builder.UseSetting("Simulation:WebhookUrl", _webhookUrl?.ToString() ?? "http://127.0.0.1:9/unreachable");
     }
 
+    private readonly System.Threading.Lock _clientsLock = new();
+
+    /// <summary>
+    /// Hides <see cref="WebApplicationFactory{TEntryPoint}.CreateClient()"/> with a thread-safe version: the base
+    /// records every client in a plain List that it disposes on shutdown, and clients created from many threads
+    /// at once (concurrency tests) lose entries and leave null holes, so stopping the host throws a
+    /// NullReferenceException (docs/scenarios/outbox-inbox.md).
+    /// </summary>
+    public new HttpClient CreateClient()
+    {
+        lock (_clientsLock)
+        {
+            return base.CreateClient();
+        }
+    }
+
     public async Task<SimulationView> SimulateAsync(SimulationSettings settings)
     {
         using var client = CreateClient();

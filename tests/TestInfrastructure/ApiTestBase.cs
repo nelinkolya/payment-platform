@@ -29,12 +29,6 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
 
     private int _nextObligation;
 
-    // WebApplicationFactory records every client it creates in a plain List and disposes them when the host
-    // stops. Concurrency tests create clients from many threads at once: racing Adds lost entries and left
-    // holes, and stopping the host then threw a NullReferenceException (the "rare NRE" of
-    // docs/scenarios/outbox-inbox.md). Every client is created through NewClient, one at a time.
-    private readonly Lock _clientsLock = new();
-
     protected PaymentApiFactory Factory { get; private set; } = null!;
 
     protected SqlServerFixture SqlServer => sqlServer;
@@ -67,19 +61,16 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         {
             // Any failure while stopping the host, with the whole chain (including AggregateException inner
             // exceptions from hosted services). The former "rare NRE" here came from clients created
-            // concurrently; see NewClient.
+            // concurrently; see PaymentApiFactory.CreateClient.
             throw new InvalidOperationException("Stopping the test host failed: " + ex, ex);
         }
     }
 
-    /// <summary>A client with no identity headers (e.g. the provider's webhooks). Safe from any thread.</summary>
-    protected HttpClient NewClient()
-    {
-        lock (_clientsLock)
-        {
-            return Factory.CreateClient();
-        }
-    }
+    /// <summary>
+    /// A client with no identity headers (e.g. the provider's webhooks). Safe from any thread: the factory's
+    /// CreateClient is (see PaymentApiFactory).
+    /// </summary>
+    protected HttpClient NewClient() => Factory.CreateClient();
 
     /// <summary>A client acting as a partner (and optionally an operator) via the spec §5 headers.</summary>
     protected HttpClient ClientFor(string? partner = "acme", string? @operator = "alice")

@@ -268,7 +268,9 @@ describe('Obligation page: payment schedule', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
-    expect(await within(dialog).findByText('Planned would exceed 400.')).toBeInTheDocument()
+    // The refusal was about an amount that is no longer there: the dialog says the instalment changed.
+    expect(await within(dialog).findByText(/The instalment changed meanwhile/)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Amount (USD)')).toHaveValue('150.00')
     await waitFor(() => expect(within(table).getAllByText('Removed')).toHaveLength(2))
     expect(reads).toBe(2)
   })
