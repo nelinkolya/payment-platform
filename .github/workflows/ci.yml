@@ -1,6 +1,6 @@
 # PR pipeline: build and fast-enough tests on every PR and on main.
 # Build and test only, no deployment (the project runs locally). The extended pipeline
-# (1000-request concurrency, crash recovery, k6) arrives in phase 8 as a separate workflow.
+# (1000-request concurrency, crash recovery, k6) is extended.yml (nightly, ADR 0019).
 
 name: CI
 

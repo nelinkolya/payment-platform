@@ -1,0 +1,110 @@
+# Extended pipeline (phase 8, docs/adr/0019-test-pipelines.md): what is too slow or too heavy for every PR.
+# Nightly and on demand. Build and test only, no deployment (the project runs locally).
+#
+#   - concurrency at scale: 1000 concurrent requests instead of 10 (ConcurrencyTests, Category=Extended)
+#   - crash recovery with a real process: the API is killed after the provider charged (ProviderTests, Extended)
+#   - the explicit investigation of the 12 reservation approaches (ConcurrencyTests/Investigation)
+#   - k6 load: payments, idempotent retries and reads with latency and correctness thresholds
+# The PR pipeline (ci.yml) runs everything else on every PR, so its tests are not repeated here.
+
+name: Extended
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # nightly, 03:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: extended
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  extended-tests:
+    name: Concurrency x1000, crash recovery, investigation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build -c Release
+
+      # Real SQL Server via Testcontainers, as in the PR pipeline.
+      - name: Concurrency at scale (1000 requests)
+        run: >-
+          dotnet test --project tests/ConcurrencyTests --no-build -c Release
+          -- --explicit only --filter-trait "Category=Extended"
+
+      # Starts Payment.Api as its own process (the Release build above) and kills it mid-payment.
+      - name: Crash recovery (real process)
+        run: >-
+          dotnet test --project tests/ProviderTests --no-build -c Release
+          -- --explicit only --filter-trait "Category=Extended"
+
+      - name: Investigation (12 reservation approaches)
+        run: >-
+          dotnet test --project tests/ConcurrencyTests --no-build -c Release
+          -- --explicit only --filter-not-trait "Category=Extended"
+
+  load:
+    name: k6 load
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Payment_Ci_Passw0rd
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Payment_Ci_Passw0rd -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ConnectionStrings__Payments: Server=localhost,1433;Database=PaymentDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      ConnectionStrings__Provider: Server=localhost,1433;Database=ProviderDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      ConnectionStrings__Hangfire: Server=localhost,1433;Database=HangfireDb;User Id=sa;Password=Payment_Ci_Passw0rd;TrustServerCertificate=True
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build services
+        run: dotnet build src/Payment.Api -c Release && dotnet build src/MockPaymentProvider -c Release
+
+      # Development profile: migrations on start, and the development-only setup endpoint k6 uses.
+      - name: Start provider and API
+        run: |
+          dotnet run --project src/MockPaymentProvider -c Release --no-build --launch-profile http > provider.log 2>&1 &
+          dotnet run --project src/Payment.Api -c Release --no-build --launch-profile http > api.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:5080/health/ready > /dev/null && curl -sf http://localhost:5090/health/ready > /dev/null && exit 0
+            sleep 2
+          done
+          echo "Services did not become ready" && cat api.log provider.log && exit 1
+
+      - uses: grafana/setup-k6-action@v1
+
+      - name: k6 (thresholds fail the job)
+        run: k6 run -e BASE_URL=http://localhost:5080 -e DURATION=2m tests/LoadTests/payments.js
+
+      - name: Service logs
+        if: failure()
+        run: tail -n 200 api.log provider.log
