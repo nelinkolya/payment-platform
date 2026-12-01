@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Idempotency;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Application.Reconciliation;
 
@@ -26,7 +27,8 @@ public sealed record CleanupResult(
     int IdempotencyRecords,
     int OutboxMessages,
     int InboxMessages,
-    int ReconciliationChecks
+    int ReconciliationChecks,
+    int RefundReconciliationChecks
 );
 
 /// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
@@ -76,6 +78,14 @@ public sealed class MaintenanceCleanup(IApplicationDbContext db, IOptions<Cleanu
             ),
             cancellationToken
         );
-        return new CleanupResult(keys, outbox, inbox, checks);
+        var refundChecks = await DeleteInBatchesAsync(
+            db.RefundReconciliationChecks.Where(c =>
+                db.Refunds.Any(r =>
+                    r.Id == c.RefundId && (r.Status == RefundStatus.Succeeded || r.Status == RefundStatus.Failed)
+                )
+            ),
+            cancellationToken
+        );
+        return new CleanupResult(keys, outbox, inbox, checks, refundChecks);
     }
 }

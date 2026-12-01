@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Payments;
+using Payment.Application.Refunds;
 using Payment.Domain;
 using Payment.Domain.Obligations;
 using Payment.Infrastructure.Persistence;
@@ -147,6 +148,64 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         using var response = await PostPaymentAsync(client, obligationId, amount);
         Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
+    }
+
+    /// <summary>A succeeded payment: created (accepted by the fake provider), then settled by its webhook.</summary>
+    protected async Task<PaymentDetails> CreateSucceededPaymentAsync(int obligationId, decimal amount)
+    {
+        var payment = await CreatePaymentAsync(obligationId, amount);
+        using var webhook = await SendWebhookAsync(payment.Id, "succeeded");
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, webhook.StatusCode);
+        return payment;
+    }
+
+    /// <summary>POST /api/payments/{id}/refund with the given Idempotency-Key (a fresh one if null).</summary>
+    protected async Task<HttpResponseMessage> PostRefundAsync(
+        Guid paymentId,
+        string? idempotencyKey = null,
+        bool sendKey = true,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/payments/{paymentId}/refund");
+        if (sendKey)
+        {
+            request.Headers.Add("Idempotency-Key", idempotencyKey ?? Guid.NewGuid().ToString());
+        }
+
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>A refund requested over HTTP (201), accepted by the fake provider: Processing.</summary>
+    protected async Task<RefundDetails> RequestRefundAsync(Guid paymentId)
+    {
+        using var response = await PostRefundAsync(paymentId);
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<RefundDetails>(Json, Ct))!;
+    }
+
+    /// <summary>Delivers the provider's <c>refund.succeeded</c> event (stable id unless one is given).</summary>
+    protected async Task<HttpResponseMessage> SendRefundWebhookAsync(
+        Guid refundId,
+        Guid paymentId,
+        string? eventId = null
+    )
+    {
+        using var client = Factory.CreateClient();
+        return await client.PostAsJsonAsync(
+            "/api/webhooks/provider",
+            new
+            {
+                eventId = eventId ?? FakePaymentProvider.RefundEventIdFor(refundId),
+                type = "refund.succeeded",
+                occurredAt = DateTimeOffset.UtcNow,
+                providerPaymentId = FakePaymentProvider.ProviderIdFor(paymentId),
+                merchantReference = refundId,
+                providerRefundId = FakePaymentProvider.ProviderRefundIdFor(refundId),
+            },
+            Ct
+        );
     }
 
     /// <summary>

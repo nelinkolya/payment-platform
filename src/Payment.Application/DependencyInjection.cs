@@ -6,6 +6,7 @@ using Payment.Application.Messaging;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Reconciliation;
+using Payment.Application.Refunds;
 
 namespace Payment.Application;
 
@@ -19,6 +20,10 @@ public static class DependencyInjection
         services.Configure<ReconciliationOptions>(configuration.GetSection(ReconciliationOptions.SectionName));
         services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));
         services.AddScoped<PaymentReconciliation>();
+        services.AddScoped<RefundReconciliation>();
+        services.AddScoped<RefundCompletion>();
+        services.AddScoped<RequestRefundHandler>();
+        services.AddScoped<RefundQueries>();
         services.AddScoped<MaintenanceCleanup>();
         services.AddScoped<PaymentCompletion>();
         services.AddScoped<CreatePaymentHandler>();

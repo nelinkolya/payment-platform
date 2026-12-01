@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Application.Payments;
 
@@ -18,8 +19,12 @@ public sealed record PaymentDetails(
     string? ProviderPaymentId,
     string? FailureReason,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    RefundSummary? Refund
 );
+
+/// <summary>The payment's latest refund, if any (ADR 0009).</summary>
+public sealed record RefundSummary(Guid Id, RefundStatus Status, string? FailureReason);
 
 public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize);
 
@@ -78,7 +83,17 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
         join o in db.Obligations on p.ObligationId equals o.Id
         join c in db.Customers on o.CustomerId equals c.Id
         join op in db.Operators on p.CreatedByOperatorId equals op.Id
-        select new Row(p, o.Reference, c.Id, c.FullName, op.Code);
+        select new Row(
+            p,
+            o.Reference,
+            c.Id,
+            c.FullName,
+            op.Code,
+            db.Refunds.Where(r => r.PaymentId == p.Id)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new RefundSummary(r.Id, r.Status, r.FailureReason))
+                .FirstOrDefault()
+        );
 
     // Money is a value-converted type: EF materializes it, but cannot translate p.Amount.Amount,
     // so the decimal is taken after materialization.
@@ -96,7 +111,8 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
             row.Payment.ProviderPaymentId,
             row.Payment.FailureReason,
             row.Payment.CreatedAt,
-            row.Payment.UpdatedAt
+            row.Payment.UpdatedAt,
+            row.Refund
         );
 
     private sealed record Row(
@@ -104,6 +120,7 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
         string ObligationReference,
         int CustomerId,
         string CustomerName,
-        string OperatorCode
+        string OperatorCode,
+        RefundSummary? Refund
     );
 }

@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201155143_LedgerEntries";
+    public override string LastMigrationId => "20261201161556_Refunds";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -165,6 +165,14 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("ProcessedAt")
                     .HasColumnType("datetimeoffset");
 
+                b.Property<Guid?>("RefundId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("TraceParent")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
                 b.Property<string>("Type")
                     .IsRequired()
                     .HasMaxLength(50)
@@ -182,6 +190,9 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProcessedAt")
                     .HasDatabaseName("IX_OutboxMessages_Processed")
                     .HasFilter("[ProcessedAt] IS NOT NULL");
+
+                b.HasIndex("RefundId")
+                    .HasFilter("[RefundId] IS NOT NULL");
 
                 b.ToTable("OutboxMessages");
             });
@@ -211,6 +222,33 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NextCheckAt");
 
                 b.ToTable("ReconciliationChecks");
+            });
+
+        modelBuilder.Entity("Payment.Application.Reconciliation.RefundReconciliationCheck", b =>
+            {
+                b.Property<Guid>("RefundId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Checks")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset>("LastCheckedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("LastOutcome")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(30)");
+
+                b.Property<DateTimeOffset>("NextCheckAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("RefundId");
+
+                b.HasIndex("NextCheckAt");
+
+                b.ToTable("RefundReconciliationChecks");
             });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>
@@ -302,6 +340,9 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("PaymentId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<Guid?>("RefundId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<string>("Type")
                     .IsRequired()
                     .HasMaxLength(30)
@@ -312,6 +353,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ObligationId");
 
                 b.HasIndex("PartnerId");
+
+                b.HasIndex("RefundId");
 
                 b.HasIndex("PaymentId", "Type")
                     .IsUnique()
@@ -575,6 +618,71 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Payments");
             });
 
+        modelBuilder.Entity("Payment.Domain.Refunds.Refund", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(19, 2)
+                    .HasColumnType("decimal(19,2)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("CreatedByOperatorId")
+                    .HasColumnType("int");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(3)
+                    .IsUnicode(false)
+                    .HasColumnType("char(3)")
+                    .IsFixedLength();
+
+                b.Property<string>("FailureReason")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<int>("ObligationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ProviderRefundId")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedByOperatorId");
+
+                b.HasIndex("ObligationId");
+
+                b.HasIndex("PartnerId");
+
+                b.HasIndex("PaymentId")
+                    .IsUnique()
+                    .HasDatabaseName("UX_Refunds_Payment_Active")
+                    .HasFilter("[Status] <> N'Failed'");
+
+                b.HasIndex("Status", "UpdatedAt");
+
+                b.ToTable("Refunds");
+            });
+
         modelBuilder.Entity("Payment.Application.Idempotency.IdempotencyRecord", b =>
             {
                 b.HasOne("Payment.Domain.Partners.Partner", null)
@@ -591,6 +699,11 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Payment.Domain.Refunds.Refund", null)
+                    .WithMany()
+                    .HasForeignKey("RefundId")
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
         modelBuilder.Entity("Payment.Application.Reconciliation.ReconciliationCheck", b =>
@@ -598,6 +711,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
                     .WithOne()
                     .HasForeignKey("Payment.Application.Reconciliation.ReconciliationCheck", "PaymentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Application.Reconciliation.RefundReconciliationCheck", b =>
+            {
+                b.HasOne("Payment.Domain.Refunds.Refund", null)
+                    .WithOne()
+                    .HasForeignKey("Payment.Application.Reconciliation.RefundReconciliationCheck", "RefundId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });
@@ -630,6 +752,11 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Payment.Domain.Refunds.Refund", null)
+                    .WithMany()
+                    .HasForeignKey("RefundId")
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
         modelBuilder.Entity("Payment.Domain.Obligations.Obligation", b =>
@@ -673,6 +800,33 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Partners.Partner", null)
                     .WithMany()
                     .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Domain.Refunds.Refund", b =>
+            {
+                b.HasOne("Payment.Domain.Partners.Operator", null)
+                    .WithMany()
+                    .HasForeignKey("CreatedByOperatorId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Obligations.Obligation", null)
+                    .WithMany()
+                    .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
+                    .WithMany()
+                    .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

@@ -9,6 +9,7 @@ using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Infrastructure.Persistence;
 
@@ -37,6 +38,10 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 
     public DbSet<LedgerEntry> LedgerEntries => Set<LedgerEntry>();
 
+    public DbSet<Refund> Refunds => Set<Refund>();
+
+    public DbSet<RefundReconciliationCheck> RefundReconciliationChecks => Set<RefundReconciliationCheck>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -60,5 +65,6 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         configurationBuilder.Properties<ObligationStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<IdempotencyStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<LedgerEntryType>().HaveConversion<string>().HaveMaxLength(30);
+        configurationBuilder.Properties<RefundStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
 }

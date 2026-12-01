@@ -99,6 +99,27 @@ public sealed class Obligation
         }
     }
 
+    /// <summary>
+    /// A settled payment was refunded: the debt is back. The obligation is active again if it was paid off.
+    /// Never above the principal: only money that was paid can come back.
+    /// </summary>
+    internal void Reinstate(Money amount)
+    {
+        if (!amount.IsPositive || OutstandingAmount + amount > PrincipalAmount)
+        {
+            throw new DomainException(
+                "refund_exceeds_paid_amount",
+                $"Cannot reinstate {amount}: obligation {Reference} has only {PrincipalAmount - OutstandingAmount} paid."
+            );
+        }
+
+        OutstandingAmount += amount;
+        if (Status == ObligationStatus.PaidOff)
+        {
+            Status = ObligationStatus.Active;
+        }
+    }
+
     /// <summary>A reserved payment was declined: only the reservation is released.</summary>
     internal void ReleaseReserved(Money amount)
     {

@@ -16,6 +16,7 @@ builder.Services.AddHealthChecks().AddDbContextCheck<ProviderDbContext>(tags: [S
 builder.Services.Configure<SimulationOptions>(builder.Configuration.GetSection(SimulationOptions.SectionName));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PendingPayments>();
+builder.Services.AddSingleton<PendingRefunds>();
 builder.Services.AddSingleton<SimulationState>();
 builder.Services.AddHostedService<PaymentProcessor>();
 builder.Services.AddHttpClient(PaymentProcessor.WebhookClientName, http => http.Timeout = TimeSpan.FromSeconds(10));
@@ -30,6 +31,7 @@ app.UseStatusCodePages();
 
 app.MapDefaultEndpoints();
 app.MapProviderPayments();
+app.MapProviderRefunds();
 app.MapSimulation();
 
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))

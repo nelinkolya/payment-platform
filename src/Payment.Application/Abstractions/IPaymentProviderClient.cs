@@ -17,6 +17,21 @@ public interface IPaymentProviderClient
     /// first; empty if it never received it. Throws <see cref="ProviderUnavailableException"/> on no answer.
     /// </summary>
     Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks for a full refund of the provider's payment <paramref name="providerPaymentId"/>, under
+    /// Idempotency-Key = <paramref name="refundId"/>. Accepted carries the provider's refund id. Same rules as
+    /// <see cref="SubmitAsync"/>: no definite answer throws <see cref="ProviderUnavailableException"/>.
+    /// </summary>
+    Task<ProviderSubmission> RefundAsync(
+        Guid refundId,
+        string providerPaymentId,
+        Money amount,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>The provider's refunds for our refund id (merchant reference), oldest first; empty if none.</summary>
+    Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken);
 }
 
 public enum ProviderChargeState
@@ -26,7 +41,7 @@ public enum ProviderChargeState
     Declined,
 }
 
-/// <summary>A payment as the provider records it.</summary>
+/// <summary>A payment (or a refund) as the provider records it; the id is the provider's own.</summary>
 public sealed record ProviderCharge(
     string ProviderPaymentId,
     ProviderChargeState State,

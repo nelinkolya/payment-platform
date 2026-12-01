@@ -71,26 +71,55 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     /// </summary>
     public static readonly ResiliencePropertyKey<bool> HadAmbiguousAttempt = new("provider.had-ambiguous-attempt");
 
-    public async Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken)
+    public Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken) =>
+        PostAsync(new Uri("payments", UriKind.Relative), paymentId, amount, cancellationToken);
+
+    /// <summary>
+    /// A full refund (ADR 0009). The same definite-answer rules as a submission: 202 is accepted, a 4xx other than
+    /// 408/409/429 (and without an earlier ambiguous attempt) is a refusal, anything else is no answer. A 409
+    /// (already refunded under another key, or this key still in use) is no answer: reconciliation looks it up.
+    /// </summary>
+    public Task<ProviderSubmission> RefundAsync(
+        Guid refundId,
+        string providerPaymentId,
+        Money amount,
+        CancellationToken cancellationToken
+    ) =>
+        PostAsync(
+            new Uri($"payments/{Uri.EscapeDataString(providerPaymentId)}/refund", UriKind.Relative),
+            refundId,
+            amount,
+            cancellationToken
+        );
+
+    /// <summary>
+    /// POSTs <c>{ merchantReference = id, amount, currency }</c> with <c>Idempotency-Key = id</c> on every attempt.
+    /// </summary>
+    private async Task<ProviderSubmission> PostAsync(
+        Uri path,
+        Guid id,
+        Money amount,
+        CancellationToken cancellationToken
+    )
     {
         HttpResponseMessage response;
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("payments", UriKind.Relative))
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
             {
                 // Buffered, not a streaming JsonContent: the retry pipeline may send this request several
                 // times, and an attempt aborted by a timeout must not leave the body unreadable for the next.
                 Content = new StringContent(
                     JsonSerializer.Serialize(
-                        new SubmitRequest(paymentId.ToString(), amount.Amount, Money.Currency),
+                        new SubmitRequest(id.ToString(), amount.Amount, Money.Currency),
                         JsonSerializerOptions.Web
                     ),
                     Encoding.UTF8,
                     "application/json"
                 ),
             };
-            request.Headers.Add(IdempotencyKeyHeader, paymentId.ToString());
+            request.Headers.Add(IdempotencyKeyHeader, id.ToString());
             request.SetResilienceContext(context); // the retry strategy records ambiguous attempts on it
             response = await http.SendAsync(request, cancellationToken);
         }
@@ -162,15 +191,18 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         }
     }
 
-    public async Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken) =>
+        LookupAsync(new Uri($"payments?merchantReference={paymentId}", UriKind.Relative), cancellationToken);
+
+    public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken) =>
+        LookupAsync(new Uri($"refunds?merchantReference={refundId}", UriKind.Relative), cancellationToken);
+
+    private async Task<IReadOnlyList<ProviderCharge>> LookupAsync(Uri path, CancellationToken cancellationToken)
     {
         // A GET: safe to retry, so the same resilience pipeline applies as is.
         try
         {
-            using var response = await http.GetAsync(
-                new Uri($"payments?merchantReference={paymentId}", UriKind.Relative),
-                cancellationToken
-            );
+            using var response = await http.GetAsync(path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 throw new ProviderUnavailableException(
