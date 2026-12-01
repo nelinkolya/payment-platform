@@ -111,7 +111,7 @@ describe('Obligation page: payment schedule', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(5)
     // A date moved off a holiday shows where it came from.
     expect(within(table).getByText(/from Mon, Feb 15, 2027/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Schedule totals')).toHaveTextContent('Planned$1,000.00')
+    expect(screen.getByLabelText('Schedule totals')).toHaveTextContent('Still to collect$1,000.00')
   })
 
   it('after an unknown outcome, retries the same request with the same key', async () => {

@@ -50,10 +50,19 @@ public static class IdempotencyKeys
     /// SHA-256 of the canonical create-payment request. The amount is normalized to two decimals, so
     /// 300, 300.0 and 300.00 are the same request.
     /// </summary>
-    public static byte[] CreatePaymentFingerprint(int obligationId, Money amount, string currency) =>
+    public static byte[] CreatePaymentFingerprint(
+        int obligationId,
+        Money amount,
+        string currency,
+        bool faster = false
+    ) =>
         SHA256.HashData(
             Encoding.UTF8.GetBytes(
-                string.Create(CultureInfo.InvariantCulture, $"{obligationId}|{amount.Amount:0.00}|{currency}")
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    // "|faster" only when set, so the fingerprint of an ordinary payment is what it always was.
+                    $"{obligationId}|{amount.Amount:0.00}|{currency}{(faster ? "|faster" : "")}"
+                )
             )
         );
 

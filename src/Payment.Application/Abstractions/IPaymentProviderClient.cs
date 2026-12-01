@@ -10,7 +10,19 @@ public interface IPaymentProviderClient
     /// <see cref="ProviderUnavailableException"/> when there is none (timeout, 5xx, network error),
     /// because then the provider may or may not have taken the money.
     /// </summary>
-    Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken);
+    Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken) =>
+        SubmitAsync(paymentId, amount, PaymentRouting.Standard, cancellationToken);
+
+    /// <summary>
+    /// The same, with how the payment travels: under a mandate (a scheduled debit, which the provider refuses
+    /// if the mandate was revoked) and/or on the faster route.
+    /// </summary>
+    Task<ProviderSubmission> SubmitAsync(
+        Guid paymentId,
+        Money amount,
+        PaymentRouting routing,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>
     /// What the provider knows about our payment (by merchant reference = payment id): its charges, oldest
@@ -56,6 +68,13 @@ public interface IPaymentProviderClient
     /// if it never registered one. Throws <see cref="ProviderUnavailableException"/> on no answer.
     /// </summary>
     Task<IReadOnlyList<string>> LookupMandatesAsync(Guid mandateId, CancellationToken cancellationToken);
+}
+
+/// <param name="ProviderMandateId">For a scheduled debit: the provider's id of the mandate behind it.</param>
+/// <param name="Faster">The provider's faster route (phase 6c, simulated).</param>
+public sealed record PaymentRouting(string? ProviderMandateId, bool Faster)
+{
+    public static readonly PaymentRouting Standard = new(null, false);
 }
 
 public enum ProviderChargeState

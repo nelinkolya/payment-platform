@@ -46,9 +46,69 @@ public sealed class PaymentSchedule
 
     public IReadOnlyList<ScheduledInstalment> Instalments => _instalments;
 
-    /// <summary>What the planned instalments add up to.</summary>
-    public Money PlannedAmount =>
-        _instalments.Where(i => i.Status == InstalmentStatus.Planned).Aggregate(Money.Zero, (sum, i) => sum + i.Amount);
+    /// <summary>
+    /// What is still to be collected: planned, being collected (Charging) and missed instalments. The invariant
+    /// is on this sum: it never exceeds the obligation's outstanding amount.
+    /// </summary>
+    public Money PlannedAmount => _instalments.Where(i => i.IsOpen).Aggregate(Money.Zero, (sum, i) => sum + i.Amount);
+
+    /// <summary>Planned instalments due on or before <paramref name="today"/>: what the scheduled debit collects.</summary>
+    public IEnumerable<ScheduledInstalment> DueOn(DateOnly today) =>
+        _instalments.Where(i => i.Status == InstalmentStatus.Planned && i.DueDate <= today).OrderBy(i => i.DueDate);
+
+    /// <summary>The instalment's scheduled debit starts (phase 6c): it is Charging until the payment is final.</summary>
+    public void StartCharge(Guid instalmentId, Guid paymentId, DateTimeOffset now) =>
+        Find(instalmentId).StartCharge(paymentId, now);
+
+    /// <summary>
+    /// A payment of this obligation became final. A scheduled debit settles its own instalment (paid, or missed if
+    /// declined). A customer's own successful payment first covers instalments already due (earliest first), so
+    /// the scheduled debit never collects a month the customer has just paid; whatever is left is early
+    /// repayment and trims the schedule from the end. Then the invariant: open ≤ outstanding.
+    /// </summary>
+    /// <returns>True if anything changed.</returns>
+    public bool ApplyPayment(
+        Guid paymentId,
+        Guid? instalmentId,
+        bool succeeded,
+        Money amount,
+        Money outstanding,
+        DateOnly today,
+        DateTimeOffset now
+    )
+    {
+        var changed = false;
+        if (instalmentId is { } id)
+        {
+            var instalment = _instalments.SingleOrDefault(i => i.Id == id);
+            if (instalment is { Status: InstalmentStatus.Charging } && instalment.PaymentId == paymentId)
+            {
+                instalment.CompleteCharge(succeeded, now);
+                changed = true;
+            }
+        }
+        else if (succeeded)
+        {
+            var left = amount;
+            foreach (
+                var due in _instalments
+                    .Where(i => i.IsEditable && i.DueDate <= today)
+                    .OrderBy(i => i.DueDate)
+                    .ThenBy(i => i.Sequence)
+                    .ToList()
+            )
+            {
+                left = due.Cover(left, paymentId, now);
+                changed = true;
+                if (!left.IsPositive)
+                {
+                    break;
+                }
+            }
+        }
+
+        return FitTo(outstanding, now) | changed;
+    }
 
     /// <summary>
     /// Splits the obligation's outstanding amount into <paramref name="instalmentCount"/> monthly instalments.
@@ -167,8 +227,9 @@ public sealed class PaymentSchedule
         Find(instalmentId).Cancel(operatorId, now);
 
     /// <summary>
-    /// After a payment succeeded: if the planned instalments now add up to more than is outstanding, the excess
-    /// comes off the latest instalments first (the term gets shorter, earlier amounts stay as agreed).
+    /// If the open instalments add up to more than is outstanding, the excess comes off the latest planned or
+    /// missed instalments first (the term gets shorter, earlier amounts stay as agreed). An instalment being
+    /// collected is never trimmed: its payment is in flight.
     /// </summary>
     /// <returns>True if anything changed.</returns>
     public bool FitTo(Money outstanding, DateTimeOffset now)
@@ -181,7 +242,7 @@ public sealed class PaymentSchedule
 
         foreach (
             var instalment in _instalments
-                .Where(i => i.Status == InstalmentStatus.Planned)
+                .Where(i => i.IsEditable)
                 .OrderByDescending(i => i.DueDate)
                 .ThenByDescending(i => i.Sequence)
                 .ToList()

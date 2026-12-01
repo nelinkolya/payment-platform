@@ -102,7 +102,16 @@ public sealed partial class OutboxDispatcher(
             ?? throw new InvalidOperationException($"Message {message.Id} has no payment.");
         var payment = await db
             .Payments.Where(p => p.Id == paymentId)
-            .Select(p => new { p.Status, p.Amount })
+            .Select(p => new
+            {
+                p.Status,
+                p.Amount,
+                p.Faster,
+                ProviderMandateId = db
+                    .Mandates.Where(m => m.Id == p.MandateId)
+                    .Select(m => m.ProviderMandateId)
+                    .FirstOrDefault(),
+            })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (payment?.Status is not (PaymentStatus.Reserved or PaymentStatus.Unknown))
@@ -114,7 +123,8 @@ public sealed partial class OutboxDispatcher(
 
         try
         {
-            switch (await provider.SubmitAsync(paymentId, payment.Amount, CancellationToken.None))
+            var routing = new PaymentRouting(payment.ProviderMandateId, payment.Faster);
+            switch (await provider.SubmitAsync(paymentId, payment.Amount, routing, CancellationToken.None))
             {
                 case ProviderSubmission.Accepted accepted:
                     await PaymentStatusChanges.MoveAsync(

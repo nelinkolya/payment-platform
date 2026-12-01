@@ -163,8 +163,17 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     /// </summary>
     public HeldSubmission HoldNextSubmission() => _held = new HeldSubmission();
 
-    public async Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken)
+    /// <summary>How each submission travelled (mandate, faster route), by our payment id.</summary>
+    public ConcurrentDictionary<Guid, PaymentRouting> Routings { get; } = new();
+
+    public async Task<ProviderSubmission> SubmitAsync(
+        Guid paymentId,
+        Money amount,
+        PaymentRouting routing,
+        CancellationToken cancellationToken
+    )
     {
+        Routings[paymentId] = routing;
         Submissions.Enqueue((paymentId, amount));
         Trace("submit", paymentId);
 

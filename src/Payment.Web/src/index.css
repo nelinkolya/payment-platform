@@ -372,6 +372,18 @@ label.inline {
   color: var(--muted);
 }
 
+.status-paid {
+  color: var(--ok);
+}
+
+.status-missed {
+  color: var(--bad);
+}
+
+.status-charging {
+  color: var(--warn);
+}
+
 .status-active {
   color: var(--ok);
 }
@@ -403,4 +415,10 @@ fieldset.plain.inline {
 
 .actions.start {
   justify-content: flex-start;
+}
+
+label.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
 }

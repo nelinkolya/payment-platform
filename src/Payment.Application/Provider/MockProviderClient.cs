@@ -71,8 +71,29 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     /// </summary>
     public static readonly ResiliencePropertyKey<bool> HadAmbiguousAttempt = new("provider.had-ambiguous-attempt");
 
-    public Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken) =>
-        PostAsync(new Uri("payments", UriKind.Relative), paymentId, Charge(paymentId, amount), cancellationToken);
+    public Task<ProviderSubmission> SubmitAsync(
+        Guid paymentId,
+        Money amount,
+        PaymentRouting routing,
+        CancellationToken cancellationToken
+    )
+    {
+        ArgumentNullException.ThrowIfNull(routing);
+        return PostAsync(
+            new Uri("payments", UriKind.Relative),
+            paymentId,
+            new SubmitRequest(
+                paymentId.ToString(),
+                amount.Amount,
+                Money.Currency,
+                routing.ProviderMandateId,
+                routing.Faster ? "faster" : null
+            ),
+            cancellationToken,
+            // A refused debit says why (mandate_revoked): the reason the operator sees on the payment.
+            refusalCodeFromBody: routing.ProviderMandateId is not null
+        );
+    }
 
     /// <summary>
     /// A direct-debit mandate (ADR 0015). The same definite-answer rules as a submission, and the same key on
@@ -363,7 +384,13 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         DateTimeOffset CreatedAt
     );
 
-    private sealed record SubmitRequest(string MerchantReference, decimal Amount, string Currency);
+    private sealed record SubmitRequest(
+        string MerchantReference,
+        decimal Amount,
+        string Currency,
+        string? MandateId = null,
+        string? Route = null
+    );
 
     private sealed record MandateRequest(string MerchantReference, string AccountLast4);
 

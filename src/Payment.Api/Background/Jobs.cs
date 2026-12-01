@@ -2,6 +2,7 @@ using Hangfire;
 using Microsoft.Extensions.Options;
 using Payment.Application.Common;
 using Payment.Application.Reconciliation;
+using Payment.Application.Schedules;
 
 namespace Payment.Api.Background;
 
@@ -117,4 +118,59 @@ public sealed class CleanupJob(MaintenanceCleanup cleanup)
     [DisableConcurrentExecution(timeoutInSeconds: 300)]
     [AutomaticRetry(Attempts = 0)] // no hidden retries: the next daily run is the retry
     public Task<CleanupResult> RunAsync(CancellationToken cancellationToken) => cleanup.RunAsync(cancellationToken);
+}
+
+/// <summary>
+/// Hangfire recurring job: debit the instalments that are due (ADR 0016). One scope per instalment, so one
+/// failure cannot poison the others. Restarting it after a crash is safe: each instalment is debited at most
+/// once (its status under the obligation lock, and a unique index).
+/// </summary>
+public sealed partial class CollectionJob(IServiceScopeFactory scopes, ILogger<CollectionJob> logger)
+{
+    public const string Id = "collect-due-instalments";
+
+    [DisableConcurrentExecution(timeoutInSeconds: 300)]
+    [AutomaticRetry(Attempts = 0)] // the next run is the retry; a due instalment stays due until debited
+    public async Task<Dictionary<CollectionOutcome, int>> RunAsync(CancellationToken cancellationToken)
+    {
+        using var run = PaymentTelemetry.Source.StartActivity(Id, System.Diagnostics.ActivityKind.Internal);
+        IReadOnlyList<DueInstalment> due;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            due = await scope.ServiceProvider.GetRequiredService<ScheduledDebits>().FindDueAsync(cancellationToken);
+        }
+
+        var outcomes = new Dictionary<CollectionOutcome, int>();
+        foreach (var instalment in due)
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            try
+            {
+                var outcome = await scope
+                    .ServiceProvider.GetRequiredService<ScheduledDebits>()
+                    .CollectAsync(instalment, cancellationToken);
+                outcomes[outcome] = outcomes.GetValueOrDefault(outcome) + 1;
+            }
+#pragma warning disable CA1031 // One instalment's failure must not stop the run.
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+#pragma warning restore CA1031
+            {
+                LogFailed(logger, ex, instalment.InstalmentId);
+            }
+        }
+
+        if (due.Count > 0)
+        {
+            var summary = string.Join(", ", outcomes.Select(o => $"{o.Key}: {o.Value}"));
+            LogRun(logger, due.Count, summary);
+        }
+
+        return outcomes;
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Debiting instalment {InstalmentId} failed")]
+    private static partial void LogFailed(ILogger logger, Exception exception, Guid instalmentId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Scheduled collection: {Due} due instalments: {Outcomes}")]
+    private static partial void LogRun(ILogger logger, int due, string outcomes);
 }

@@ -64,15 +64,21 @@ public sealed class PaymentCompletion(PaymentsDbContext db, ObligationBalances b
                 db.LedgerEntries.Add(entry);
             }
 
-            // Less is owed now: the schedule must not plan to collect more than that (early repayment, ADR 0014).
-            // Under the same obligation lock as schedule edits, so neither works on a stale schedule.
-            if (payment.Status == PaymentStatus.Succeeded)
-            {
-                var schedule = await db
-                    .PaymentSchedules.Include(s => s.Instalments)
-                    .SingleOrDefaultAsync(s => s.ObligationId == obligationId, cancellationToken);
-                schedule?.FitTo(obligation.OutstandingAmount, time.GetUtcNow());
-            }
+            // The schedule follows (ADR 0014, ADR 0016): a scheduled debit settles its instalment (paid or missed);
+            // a customer's own payment covers instalments already due, then trims from the end; and the schedule
+            // never plans more than is owed. Under the same obligation lock as schedule edits and debits.
+            var schedule = await db
+                .PaymentSchedules.Include(s => s.Instalments)
+                .SingleOrDefaultAsync(s => s.ObligationId == obligationId, cancellationToken);
+            schedule?.ApplyPayment(
+                payment.Id,
+                payment.InstalmentId,
+                payment.Status == PaymentStatus.Succeeded,
+                payment.Amount,
+                obligation.OutstandingAmount,
+                Domain.Calendar.BusinessTime.DateAt(time.GetUtcNow()),
+                time.GetUtcNow()
+            );
 
             await db.SaveChangesAsync(cancellationToken);
         }

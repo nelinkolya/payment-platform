@@ -95,7 +95,7 @@
   - Перша дата й будь-яка змінена дата мають бути пізніше за сьогодні (America/New_York).
   - Дата в році, для якого в `BankHolidays` немає всіх 11 федеральних свят, → 400 `calendar_not_available`.
 - **Частина:** `Planned`, `Cancelled` (оператор скасував, сума лишається боргом) або `Removed` (дострокове погашення її покрило).
-- **Інваріант:** сума `Planned`-частин ≤ `Outstanding`. Менше можна, різниця — `unscheduledAmount`.
+- **Інваріант:** сума частин, які ще треба зібрати (`Planned`, а з фази 6c ще `Charging` і `Missed`), ≤ `Outstanding`. Менше можна, різниця — `unscheduledAmount`.
 - **Редагування:**
   - `PUT /api/obligations/{id}/schedule/instalments/{instalmentId}` з `{ dueDate, amount }` — лише `Planned`-частина, лише робочий день, без порушення інваріанта (409 `schedule_exceeds_outstanding`).
   - `POST …/instalments/{instalmentId}/cancel` — скасування; повторне скасування не помилка.
@@ -110,6 +110,16 @@
 - `POST /api/obligations/{id}/mandate` з `Idempotency-Key` і `{ accountLast4 }`. Реєстрація в провайдера йде через outbox, тому відповідь може бути `Pending`. `GET /api/obligations/{id}/mandate` — живий mandate, а якщо його немає, найновіший (жодного → 404).
 - `POST /api/obligations/{id}/mandates/{mandateId}/revoke` — за id mandate, який бачить оператор (не «той, що живий зараз»); діє одразу; повторне відкликання — 200; `Pending` → 409 `mandate_pending`; `Failed` → 409 `mandate_not_active`. `GET` показує живий mandate, якщо він є, інакше найновіший. Провайдеру повідомляє outbox, `providerRevokedAt` — коли він підтвердив.
 - Запити, що змінюють mandate, потребують `X-Operator-Id`.
+
+## 4.3 Автоматичні списання (фаза 6c, ADR 0016)
+
+- Щодня (job `collect-due-instalments`) кожна `Planned`-частина з датою ≤ сьогодні (Нью-Йорк) списується, якщо зобов'язання `Active` і має `Active` mandate. Сума — сума частини; якщо доступно менше, частина чекає наступного запуску.
+- **Частина:** `Planned → Charging → Paid | Missed`. `Missed` — списання відхилено: частина лишається боргом, job її сам не повторює; оператор переносить її (`PUT`), і вона знову `Planned`.
+- **Інваріант** — сума `Planned + Charging + Missed` (`plannedAmount`, «ще зібрати») ≤ `Outstanding`.
+- **Ручний платіж** при успіху спершу покриває частини, строк яких настав (від найранішої), а решта обрізає графік з кінця (§4.1).
+- Одна частина — не більше одного живого списання (унікальний індекс). Автор списання — системний оператор `system`, якого не можна вказати в `X-Operator-Id` (403).
+- Провайдер відхиляє списання за відкликаним mandate (`mandate_revoked`).
+- **Faster payments:** `POST /api/payments` приймає `faster: true` (провайдер вирішує без затримки обробки). Відповідь платежу містить `faster` і `instalmentId`.
 
 ## 5. Partner та Operator
 

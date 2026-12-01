@@ -22,7 +22,9 @@ public sealed record PaymentDetails(
     string? FailureReason,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    RefundSummary? Refund
+    RefundSummary? Refund,
+    Guid? InstalmentId = null,
+    bool Faster = false
 );
 
 /// <summary>The payment's latest refund, if any (ADR 0009).</summary>
@@ -315,7 +317,9 @@ public sealed class PaymentQueries(
             row.Payment.FailureReason,
             row.Payment.CreatedAt,
             row.Payment.UpdatedAt,
-            row.Refund
+            row.Refund,
+            row.Payment.InstalmentId,
+            row.Payment.Faster
         );
 
     private sealed record Row(

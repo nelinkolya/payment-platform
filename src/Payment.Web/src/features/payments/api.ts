@@ -67,6 +67,10 @@ export interface Payment {
   createdAt: string
   updatedAt: string
   refund: RefundSummary | null
+  /** Set for a scheduled debit (ADR 0016): the instalment it collects. */
+  instalmentId?: string | null
+  /** Sent on the provider's faster route. */
+  faster?: boolean
 }
 
 export interface PaymentFilters {
@@ -211,6 +215,8 @@ export interface CreatePaymentInput {
    * docs/api-contracts/idempotency.md
    */
   idempotencyKey: string
+  /** The provider's faster route (part of the request: changing it under the same key is a 409). */
+  faster?: boolean
 }
 
 /**
@@ -233,7 +239,9 @@ export function useCreatePayment() {
         method: 'POST',
         // Built by hand so "300.50" reaches the server exactly as typed; JSON.stringify(Number(...)) would
         // round-trip through a binary float.
-        json: `{"obligationId":${input.obligationId},"amount":${input.amount},"currency":"USD"}`,
+        json: `{"obligationId":${input.obligationId},"amount":${input.amount},"currency":"USD"${
+          input.faster ? ',"faster":true' : ''
+        }}`,
         headers: { 'Idempotency-Key': input.idempotencyKey },
       }),
     // Safe only because the request is idempotent: the retry carries the same key, so the server

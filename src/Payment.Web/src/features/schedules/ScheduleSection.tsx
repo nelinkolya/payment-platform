@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatDate, formatMoney } from '../../format'
-import { useCancelInstalment, useSchedule } from './api'
+import { isEditable, useCancelInstalment, useSchedule } from './api'
 import { CreateScheduleForm } from './CreateScheduleForm'
 import { EditInstalmentDialog } from './EditInstalmentDialog'
 
@@ -14,7 +14,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
   // Gone or no longer editable (trimmed by an early repayment, cancelled elsewhere): the dialog closes, and
   // the id is forgotten so it cannot reopen by itself later.
   const editing =
-    schedule.data?.instalments.find((i) => i.id === editingId && i.status === 'Planned') ?? null
+    schedule.data?.instalments.find((i) => i.id === editingId && isEditable(i.status)) ?? null
   // Adjusting state while rendering (React's documented pattern), not in an effect: no extra commit.
   if (editingId !== null && schedule.data !== undefined && editing === null) setEditingId(null)
 
@@ -33,7 +33,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
     <>
       <dl className="stats" aria-label="Schedule totals">
         <div className="stat">
-          <dt>Planned</dt>
+          <dt>Still to collect</dt>
           <dd className="stat-value">{formatMoney(s.plannedAmount)}</dd>
         </div>
         <div className="stat">
@@ -80,7 +80,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
               </td>
               <td>{i.updatedBy ?? '—'}</td>
               <td className="row-actions">
-                {i.status === 'Planned' && (
+                {isEditable(i.status) && (
                   <>
                     <button type="button" onClick={() => setEditingId(i.id)}>
                       Edit

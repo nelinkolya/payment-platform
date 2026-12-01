@@ -5,6 +5,15 @@ public enum InstalmentStatus
     /// <summary>Expected to be paid on its due date.</summary>
     Planned,
 
+    /// <summary>Its scheduled debit is in flight (a payment was created for it, phase 6c, ADR 0016).</summary>
+    Charging,
+
+    /// <summary>Paid: by its scheduled debit, or covered by a payment the customer made themselves.</summary>
+    Paid,
+
+    /// <summary>Its scheduled debit was declined. Still owed; an operator reschedules it (back to Planned).</summary>
+    Missed,
+
     /// <summary>Called off by an operator (e.g. the customer asked to skip it). Its amount stays owed, unscheduled.</summary>
     Cancelled,
 
@@ -64,9 +73,19 @@ public sealed class ScheduledInstalment
     /// <summary>The operator behind the last change; null for the schedule's creation and for system changes.</summary>
     public int? UpdatedByOperatorId { get; private set; }
 
+    /// <summary>The payment that is collecting it (Charging) or paid it in full (Paid).</summary>
+    public Guid? PaymentId { get; private set; }
+
+    /// <summary>Still to be collected: planned, being collected, or missed.</summary>
+    public bool IsOpen => Status is InstalmentStatus.Planned or InstalmentStatus.Charging or InstalmentStatus.Missed;
+
+    /// <summary>Changeable by an operator and by payments that cover it: planned or missed, not in flight.</summary>
+    public bool IsEditable => Status is InstalmentStatus.Planned or InstalmentStatus.Missed;
+
     internal void Change(DateOnly dueDate, Money amount, int operatorId, DateTimeOffset now)
     {
         EnsurePlanned();
+        Status = InstalmentStatus.Planned; // a missed instalment, rescheduled
         NominalDate = dueDate;
         DueDate = dueDate;
         Amount = amount;
@@ -103,13 +122,54 @@ public sealed class ScheduledInstalment
         return Money.Zero;
     }
 
-    internal void EnsurePlanned()
+    /// <summary>Its scheduled debit starts: <paramref name="paymentId"/> is collecting it.</summary>
+    internal void StartCharge(Guid paymentId, DateTimeOffset now)
     {
         if (Status != InstalmentStatus.Planned)
         {
             throw new DomainException(
                 "instalment_not_planned",
-                $"Instalment {Sequence} is {Status}; only a planned instalment can be changed or cancelled."
+                $"Instalment {Sequence} is {Status}; only a planned instalment is debited."
+            );
+        }
+
+        Status = InstalmentStatus.Charging;
+        PaymentId = paymentId;
+        Touch(null, now);
+    }
+
+    /// <summary>Its debit's outcome: paid, or missed (still owed, to be rescheduled).</summary>
+    internal void CompleteCharge(bool succeeded, DateTimeOffset now)
+    {
+        Status = succeeded ? InstalmentStatus.Paid : InstalmentStatus.Missed;
+        Touch(null, now);
+    }
+
+    /// <summary>A customer's own payment covers (part of) it.</summary>
+    /// <returns>What is left of <paramref name="paid"/>.</returns>
+    internal Money Cover(Money paid, Guid paymentId, DateTimeOffset now)
+    {
+        if (paid >= Amount)
+        {
+            Status = InstalmentStatus.Paid;
+            PaymentId = paymentId;
+            Touch(null, now);
+            return paid - Amount;
+        }
+
+        Amount -= paid;
+        Touch(null, now);
+        return Money.Zero;
+    }
+
+    /// <summary>Planned or missed: what an operator may change or cancel.</summary>
+    internal void EnsurePlanned()
+    {
+        if (!IsEditable)
+        {
+            throw new DomainException(
+                "instalment_not_planned",
+                $"Instalment {Sequence} is {Status}; only a planned or missed instalment can be changed or cancelled."
             );
         }
     }

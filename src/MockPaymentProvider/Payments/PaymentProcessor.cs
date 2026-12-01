@@ -198,7 +198,12 @@ public sealed partial class PaymentProcessor(
 
             if (payment.Status == ProviderPaymentStatus.Pending)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(settings.ProcessingDelayMs), time, cancellationToken);
+                // Faster payments are decided at once; the standard route waits for the processing delay.
+                if (!payment.Faster)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(settings.ProcessingDelayMs), time, cancellationToken);
+                }
+
                 var decline = settings.ShouldDecline(payment.Amount);
                 payment.Complete(!decline, decline ? "insufficient_funds" : null, time.GetUtcNow());
                 await db.SaveChangesAsync(cancellationToken);

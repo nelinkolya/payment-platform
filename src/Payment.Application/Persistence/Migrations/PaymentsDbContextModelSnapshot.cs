@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201202747_Mandates";
+    public override string LastMigrationId => "20261201211326_ScheduledDebits";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1166,6 +1166,20 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                         Code = "carol",
                         Name = "Carol Nguyen",
                         PartnerId = 2
+                    },
+                    new
+                    {
+                        Id = 4,
+                        Code = "system",
+                        Name = "Scheduled collection",
+                        PartnerId = 1
+                    },
+                    new
+                    {
+                        Id = 5,
+                        Code = "system",
+                        Name = "Scheduled collection",
+                        PartnerId = 2
                     });
             });
 
@@ -1232,6 +1246,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(200)
                     .HasColumnType("nvarchar(200)");
 
+                b.Property<bool>("Faster")
+                    .HasColumnType("bit");
+
+                b.Property<Guid?>("InstalmentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("MandateId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int>("ObligationId")
                     .HasColumnType("int");
 
@@ -1253,6 +1276,14 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("CreatedByOperatorId");
+
+                b.HasIndex("InstalmentId")
+                    .IsUnique()
+                    .HasDatabaseName("UX_Payments_Instalment_Live")
+                    .HasFilter("[InstalmentId] IS NOT NULL AND [Status] <> 'Failed'");
+
+                b.HasIndex("MandateId")
+                    .HasFilter("[MandateId] IS NOT NULL");
 
                 b.HasIndex("ObligationId");
 
@@ -1381,6 +1412,9 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateOnly>("NominalDate")
                     .HasColumnType("date");
+
+                b.Property<Guid?>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<Guid>("ScheduleId")
                     .HasColumnType("uniqueidentifier");
@@ -1549,6 +1583,16 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("CreatedByOperatorId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+
+                b.HasOne("Payment.Domain.Schedules.ScheduledInstalment", null)
+                    .WithMany()
+                    .HasForeignKey("InstalmentId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("Payment.Domain.Mandates.Mandate", null)
+                    .WithMany()
+                    .HasForeignKey("MandateId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("Payment.Domain.Obligations.Obligation", null)
                     .WithMany()

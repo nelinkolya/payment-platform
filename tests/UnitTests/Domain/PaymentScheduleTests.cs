@@ -322,6 +322,114 @@ public sealed class PaymentScheduleTests
         Assert.Equal("schedule_exceeds_outstanding", error.Code);
     }
 
+    private static readonly DateOnly OnFirstDue = new(2027, 1, 15);
+
+    [Fact]
+    public void A_debit_charges_its_instalment_then_pays_it_or_misses_it()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+        var (first, second) = (schedule.Instalments[0], schedule.Instalments[1]);
+        var (paid, declined) = (Guid.NewGuid(), Guid.NewGuid());
+
+        schedule.StartCharge(first.Id, paid, Now);
+        schedule.StartCharge(second.Id, declined, Now);
+        Assert.Equal(InstalmentStatus.Charging, first.Status);
+        Assert.Equal(Usd(1000m), schedule.PlannedAmount); // still to collect
+
+        schedule.ApplyPayment(paid, first.Id, succeeded: true, Usd(250m), Usd(750m), OnFirstDue, Now);
+        schedule.ApplyPayment(declined, second.Id, succeeded: false, Usd(250m), Usd(750m), OnFirstDue, Now);
+
+        Assert.Equal((InstalmentStatus.Paid, InstalmentStatus.Missed), (first.Status, second.Status));
+        Assert.Equal(Usd(750m), schedule.PlannedAmount); // a missed instalment is still owed
+    }
+
+    [Fact]
+    public void Only_a_planned_instalment_is_debited()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+        schedule.StartCharge(schedule.Instalments[0].Id, Guid.NewGuid(), Now);
+
+        var error = Assert.Throws<DomainException>(() =>
+            schedule.StartCharge(schedule.Instalments[0].Id, Guid.NewGuid(), Now)
+        );
+
+        Assert.Equal("instalment_not_planned", error.Code);
+    }
+
+    [Fact]
+    public void A_customers_payment_covers_due_instalments_first_then_trims_from_the_end()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+
+        // 400 paid on the first due date, outstanding now 600: January (250) is covered, 150 is early repayment.
+        schedule.ApplyPayment(Guid.NewGuid(), null, succeeded: true, Usd(400m), Usd(600m), OnFirstDue, Now);
+
+        Assert.Equal(
+            [
+                (InstalmentStatus.Paid, 250m),
+                (InstalmentStatus.Planned, 250m),
+                (InstalmentStatus.Planned, 250m),
+                (InstalmentStatus.Planned, 100m),
+            ],
+            schedule.Instalments.OrderBy(i => i.Sequence).Select(i => (i.Status, i.Amount.Amount))
+        );
+    }
+
+    [Fact]
+    public void A_partial_payment_lowers_the_due_instalment()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+
+        schedule.ApplyPayment(Guid.NewGuid(), null, succeeded: true, Usd(100m), Usd(900m), OnFirstDue, Now);
+
+        Assert.Equal(
+            (InstalmentStatus.Planned, 150m),
+            (schedule.Instalments[0].Status, schedule.Instalments[0].Amount.Amount)
+        );
+        Assert.Equal(Usd(900m), schedule.PlannedAmount);
+    }
+
+    [Fact]
+    public void Trimming_never_touches_an_instalment_being_debited()
+    {
+        var schedule = Create(NewObligation(1000m), 2, new DateOnly(2027, 1, 15)); // 2 × 500
+        schedule.StartCharge(schedule.Instalments[1].Id, Guid.NewGuid(), Now); // the later one is in flight
+
+        schedule.FitTo(Usd(600m), Now);
+
+        Assert.Equal(
+            (InstalmentStatus.Planned, 100m),
+            (schedule.Instalments[0].Status, schedule.Instalments[0].Amount.Amount)
+        );
+        Assert.Equal(
+            (InstalmentStatus.Charging, 500m),
+            (schedule.Instalments[1].Status, schedule.Instalments[1].Amount.Amount)
+        );
+    }
+
+    [Fact]
+    public void A_missed_instalment_is_rescheduled_by_an_operator()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+        var first = schedule.Instalments[0];
+        var debit = Guid.NewGuid();
+        schedule.StartCharge(first.Id, debit, Now);
+        schedule.ApplyPayment(debit, first.Id, succeeded: false, Usd(250m), Usd(1000m), OnFirstDue, Now);
+
+        schedule.ChangeInstalment(
+            first.Id,
+            new DateOnly(2027, 1, 19),
+            Usd(250m),
+            Usd(1000m),
+            Today,
+            Calendar,
+            Alice,
+            Now
+        );
+
+        Assert.Equal((InstalmentStatus.Planned, new DateOnly(2027, 1, 19)), (first.Status, first.DueDate));
+    }
+
     private static void Settle(Obligation obligation, decimal amount)
     {
         var payment = CustomerPayment.Create(obligation, Alice, Usd(amount), Now);
