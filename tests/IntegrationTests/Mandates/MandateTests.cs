@@ -136,6 +136,86 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
         Assert.Equal(2, Provider.MandateRegistrations.Count(r => r.MandateId == mandate.Id));
     }
 
+    [Theory]
+    [InlineData(false, MandateStatus.Failed)]
+    [InlineData(true, MandateStatus.Active)]
+    public async Task A_refusal_after_an_ambiguous_attempt_is_settled_by_looking_the_mandate_up(
+        bool providerHasIt,
+        MandateStatus expected
+    )
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        Provider.MandateBehaviour = _ => throw new ProviderUnavailableException("Simulated timeout.");
+        var mandate = await ReadAsync(await PostMandateAsync(obligationId, "0013"));
+        Assert.Equal(MandateStatus.Pending, mandate.Status);
+
+        // The retry is refused. Alone that proves nothing (the first attempt may have registered it), so the
+        // dispatcher asks the provider instead of retrying a definite "no" until it gives up.
+        Provider.MandateBehaviour = _ => new ProviderSubmission.Rejected("provider_rejected_400");
+        if (providerHasIt)
+        {
+            Provider.MandateRecords[mandate.Id] = [FakePaymentProvider.ProviderMandateIdFor(mandate.Id)];
+        }
+
+        await DispatchAsync(await MessageIdAsync(mandate.Id, OutboxMessage.RegisterMandate));
+
+        Assert.Equal(expected, await StatusOfAsync(mandate.Id));
+        using var next = await PostMandateAsync(obligationId, "6789");
+        Assert.Equal(providerHasIt ? HttpStatusCode.Conflict : HttpStatusCode.Created, next.StatusCode); // a failed mandate frees the obligation
+    }
+
+    [Fact]
+    public async Task A_failed_mandate_cannot_be_revoked()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        Provider.MandateBehaviour = _ => new ProviderSubmission.Rejected("provider_rejected_400");
+        using (await PostMandateAsync(obligationId, "0013")) { }
+
+        using var response = await RevokeAsync(obligationId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("mandate_not_active", await ProblemCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task A_revocation_of_a_mandate_the_provider_does_not_know_is_done()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        using (await PostMandateAsync(obligationId, "6789")) { }
+        Provider.RevocationNotFound = true;
+
+        var result = await ReadAsync(await RevokeAsync(obligationId));
+
+        Assert.Equal(MandateStatus.Revoked, result.Status);
+        Assert.NotNull(result.ProviderRevokedAt); // nothing left at the provider to debit with
+    }
+
+    [Fact]
+    public async Task The_live_mandate_is_shown_and_revoked_even_if_a_failed_one_is_newer()
+    {
+        // A request that waited on the obligation's lock commits its live mandate with an earlier CreatedAt
+        // than a failed one that went first.
+        var obligationId = await CreateObligationAsync(1000m);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            var failed = Mandate.Create(AcmePartnerId, obligationId, "0013", 1, DateTimeOffset.UtcNow.AddMinutes(5));
+            db.Mandates.Add(failed);
+            await db.SaveChangesAsync(Ct);
+            await MandateStatusChanges.FailAsync(db, failed.Id, "provider_rejected_400", DateTimeOffset.UtcNow);
+        }
+
+        var live = await ReadAsync(await PostMandateAsync(obligationId, "6789"));
+
+        using var client = ClientFor();
+        var shown = await client.GetFromJsonAsync<MandateDetails>($"/api/obligations/{obligationId}/mandate", Json, Ct);
+        using var revoked = await RevokeAsync(obligationId);
+
+        Assert.Equal(live.Id, shown!.Id);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        Assert.Equal(MandateStatus.Revoked, await StatusOfAsync(live.Id));
+    }
+
     [Fact]
     public async Task A_late_answer_never_reactivates_a_mandate_that_was_revoked_meanwhile()
     {

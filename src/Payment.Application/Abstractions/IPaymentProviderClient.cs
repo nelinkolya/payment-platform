@@ -50,6 +50,12 @@ public interface IPaymentProviderClient
     /// <see cref="ProviderUnavailableException"/>.
     /// </summary>
     Task<ProviderSubmission> RevokeMandateAsync(string providerMandateId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The provider's mandates for our mandate id (merchant reference): their provider ids, oldest first; empty
+    /// if it never registered one. Throws <see cref="ProviderUnavailableException"/> on no answer.
+    /// </summary>
+    Task<IReadOnlyList<string>> LookupMandatesAsync(Guid mandateId, CancellationToken cancellationToken);
 }
 
 public enum ProviderChargeState

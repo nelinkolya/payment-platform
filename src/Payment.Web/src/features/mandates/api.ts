@@ -30,6 +30,7 @@ export const mandateKeys = {
 }
 
 const PENDING_POLL_MS = 2_000
+const PENDING_POLL_FOR_MS = 60_000
 
 /** The latest mandate, or null when the obligation never had one (404). Polls while it is Pending. */
 export function useMandate(obligationId: number) {
@@ -46,8 +47,16 @@ export function useMandate(obligationId: number) {
     },
     enabled: partner !== undefined,
     staleTime: 0,
-    // Registration happens after the request (outbox): follow it until the provider has answered.
-    refetchInterval: (query) => (query.state.data?.status === 'Pending' ? PENDING_POLL_MS : false),
+    // Registration happens after the request (outbox): follow it until the provider has answered, but only
+    // for a while. A mandate still Pending after that is waiting on outbox retries (minutes apart): polling
+    // every 2 s would only add load; a reload or window focus still refreshes it.
+    refetchInterval: (query) => {
+      const mandate = query.state.data
+      return mandate?.status === 'Pending' &&
+        Date.now() - Date.parse(mandate.createdAt) < PENDING_POLL_FOR_MS
+        ? PENDING_POLL_MS
+        : false
+    },
   })
 }
 

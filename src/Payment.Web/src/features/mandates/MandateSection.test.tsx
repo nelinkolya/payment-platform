@@ -38,9 +38,17 @@ describe('Mandate section', () => {
       }),
       http.post('/api/obligations/1/mandate', ({ request }) => {
         keys.push(request.headers.get('Idempotency-Key'))
-        return HttpResponse.json(makeMandate({ status: 'Pending', providerMandateId: null }), {
-          status: 201,
-        })
+        // Just created: within the window in which a pending mandate is polled.
+        return HttpResponse.json(
+          makeMandate({
+            status: 'Pending',
+            providerMandateId: null,
+            createdAt: new Date().toISOString(),
+          }),
+          {
+            status: 201,
+          },
+        )
       }),
     )
     const user = userEvent.setup()

@@ -283,12 +283,21 @@ public sealed partial class OutboxDispatcher(
                     await MarkProcessedAsync(message.Id, token, error: null);
                     break;
 
+                // After an ambiguous attempt a refusal alone proves nothing, but the provider can say whether it
+                // holds the mandate: decide on that instead of retrying a definite "no" until we give up, which
+                // would leave the mandate Pending and the obligation blocked for good.
                 case ProviderSubmission.Rejected rejected:
-                    await ScheduleRetryAsync(
-                        message,
-                        token,
-                        $"refused ({rejected.Reason}) after an earlier ambiguous attempt"
-                    );
+                    var found = await provider.LookupMandatesAsync(mandateId, CancellationToken.None);
+                    if (found.Count > 0)
+                    {
+                        await MandateStatusChanges.ActivateAsync(db, mandateId, found[0], time.GetUtcNow());
+                    }
+                    else
+                    {
+                        await MandateStatusChanges.FailAsync(db, mandateId, rejected.Reason, time.GetUtcNow());
+                    }
+
+                    await MarkProcessedAsync(message.Id, token, error: null);
                     break;
             }
         }

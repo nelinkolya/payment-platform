@@ -252,6 +252,42 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken) =>
         LookupAsync(new Uri($"payments?merchantReference={paymentId}", UriKind.Relative), cancellationToken);
 
+    public async Task<IReadOnlyList<string>> LookupMandatesAsync(Guid mandateId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await http.GetAsync(
+                new Uri($"mandates?merchantReference={mandateId}", UriKind.Relative),
+                cancellationToken
+            );
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new ProviderUnavailableException(
+                    string.Create(CultureInfo.InvariantCulture, $"Provider lookup returned {(int)response.StatusCode}.")
+                );
+            }
+
+            var found = await response.Content.ReadFromJsonAsync<List<MandateLookup>>(LookupJson, cancellationToken)
+                ?? [];
+            return found.OrderBy(m => m.CreatedAt).Select(m => m.Id).ToList();
+        }
+        catch (Exception ex)
+            when (ex
+                    is HttpRequestException
+                        or BrokenCircuitException
+                        or TimeoutRejectedException
+                        or TaskCanceledException
+                        or System.Text.Json.JsonException
+                        or NotSupportedException
+                && !cancellationToken.IsCancellationRequested
+            )
+        {
+            throw new ProviderUnavailableException($"Provider mandate lookup failed: {ex.Message}", ex);
+        }
+    }
+
+    private sealed record MandateLookup(string Id, DateTimeOffset CreatedAt);
+
     public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken) =>
         LookupAsync(new Uri($"refunds?merchantReference={refundId}", UriKind.Relative), cancellationToken);
 

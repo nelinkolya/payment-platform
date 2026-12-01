@@ -85,6 +85,15 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     public Func<Guid, ProviderSubmission> MandateBehaviour { get; set; } =
         mandateId => new ProviderSubmission.Accepted(ProviderMandateIdFor(mandateId));
 
+    /// <summary>What a mandate lookup finds per mandate (provider ids); empty by default.</summary>
+    public ConcurrentDictionary<Guid, string[]> MandateRecords { get; } = new();
+
+    public Task<IReadOnlyList<string>> LookupMandatesAsync(Guid mandateId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(MandateRecords.TryGetValue(mandateId, out var ids) ? ids : []);
+
+    /// <summary>When set, revocations answer "no such mandate" (404 at the provider).</summary>
+    public bool RevocationNotFound { get; set; }
+
     /// <summary>When set, revocations get no answer (provider down).</summary>
     public bool RevocationUnavailable { get; set; }
 
@@ -107,7 +116,11 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
         }
 
         MandateRevocations.Enqueue(providerMandateId);
-        return Task.FromResult<ProviderSubmission>(new ProviderSubmission.Accepted(providerMandateId));
+        return Task.FromResult<ProviderSubmission>(
+            RevocationNotFound
+                ? new ProviderSubmission.Rejected("mandate_not_found")
+                : new ProviderSubmission.Accepted(providerMandateId)
+        );
     }
 
     public static string ProviderMandateIdFor(Guid mandateId) => ProviderIdFor(mandateId);

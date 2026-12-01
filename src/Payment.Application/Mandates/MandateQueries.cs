@@ -32,7 +32,7 @@ public sealed class MandateQueries(PaymentsDbContext db, ICurrentIdentity identi
             ?? throw new NotFoundException($"Obligation {obligationId} has no mandate.");
     }
 
-    /// <summary>The latest mandate of the obligation (the live one, if there is one: it is always the newest).</summary>
+    /// <summary>The obligation's live mandate if there is one, otherwise its newest.</summary>
     internal static Task<Guid?> LatestIdAsync(
         PaymentsDbContext db,
         int partnerId,
@@ -42,8 +42,11 @@ public sealed class MandateQueries(PaymentsDbContext db, ICurrentIdentity identi
         db
             .Mandates.AsNoTracking()
             .Where(m => m.ObligationId == obligationId && m.PartnerId == partnerId)
-            .OrderByDescending(m => m.CreatedAt)
-            .ThenByDescending(m => m.Id)
+            // The live one first (at most one, by the unique index), then the newest. CreatedAt alone is not
+            // enough: it is taken before the obligation lock, so a request that waited can commit a live mandate
+            // with an older timestamp than a failed one that went first.
+            .OrderByDescending(m => m.Status == MandateStatus.Pending || m.Status == MandateStatus.Active)
+            .ThenByDescending(m => m.CreatedAt)
             .Select(m => (Guid?)m.Id)
             .FirstOrDefaultAsync(cancellationToken);
 

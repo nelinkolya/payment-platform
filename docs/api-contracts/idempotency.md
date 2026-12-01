@@ -8,6 +8,8 @@
 
 І для `POST /api/obligations/{id}/schedule` (фаза 6a, [ADR 0014](../adr/0014-payment-schedule.md)): операція `create-schedule`, відбиток — `(obligationId, instalmentCount, firstDueDate)`, результат — графік (201 `Location: /api/obligations/{id}/schedule`). Другий графік того самого зобов'язання під іншим ключем — 409 `schedule_already_exists`, ключ не витрачається.
 
+І для `POST /api/obligations/{id}/mandate` (фаза 6b, [ADR 0015](../adr/0015-mandates.md)): операція `create-mandate`, відбиток — `(obligationId, accountLast4)`, результат — mandate (201 `Location: /api/obligations/{id}/mandate`, часто ще `Pending`: реєстрація в провайдера йде через outbox). Другий живий mandate під іншим ключем — 409 `mandate_already_exists`, ключ не витрачається.
+
 ## Ключ
 
 ```http
