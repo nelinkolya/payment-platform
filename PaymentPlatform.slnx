@@ -4,7 +4,6 @@
     <Project Path="src/Payment.Api/Payment.Api.csproj" />
     <Project Path="src/Payment.Application/Payment.Application.csproj" />
     <Project Path="src/Payment.Domain/Payment.Domain.csproj" />
-    <Project Path="src/Payment.Infrastructure/Payment.Infrastructure.csproj" />
     <Project Path="src/Payment.ServiceDefaults/Payment.ServiceDefaults.csproj" />
   </Folder>
   <Folder Name="/tools/">

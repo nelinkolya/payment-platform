@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using Payment.Application.Abstractions;
+using Payment.Application.Persistence;
 
 namespace Payment.Application.Identities;
 
@@ -11,7 +11,7 @@ public sealed record PartnerIdentity(string Code, string Name, IReadOnlyList<Ope
 /// Lists the simulated identities for the dashboard's partner/operator switcher (spec §5).
 /// Development aid, not an authentication mechanism.
 /// </summary>
-public sealed class IdentityQueries(IApplicationDbContext db)
+public sealed class IdentityQueries(PaymentsDbContext db)
 {
     public async Task<IReadOnlyList<PartnerIdentity>> ListAsync(CancellationToken cancellationToken)
     {

@@ -4,7 +4,7 @@ using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Idempotency;
-using Payment.Infrastructure.Persistence.Configurations;
+using Payment.Application.Persistence.Configurations;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests.Investigation;

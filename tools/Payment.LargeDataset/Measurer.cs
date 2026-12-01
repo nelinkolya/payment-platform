@@ -9,8 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application;
 using Payment.Application.Abstractions;
-using Payment.Infrastructure;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 
 namespace Payment.LargeDataset;
 

@@ -20,6 +20,7 @@ public static class IdempotencyKeys
     public const string HeaderName = "Idempotency-Key";
     public const string ReplayedHeaderName = "Idempotent-Replayed";
     public const string CreatePaymentOperation = "create-payment";
+    public const string RefundPaymentOperation = "refund-payment";
 
     /// <summary>Returns the key, or throws a 400 with the contract's error code.</summary>
     public static string Validate(string? key)
@@ -53,6 +54,10 @@ public static class IdempotencyKeys
                 string.Create(CultureInfo.InvariantCulture, $"{obligationId}|{amount.Amount:0.00}|{currency}")
             )
         );
+
+    /// <summary>SHA-256 of the refund request: its only content is the payment id.</summary>
+    public static byte[] RefundPaymentFingerprint(Guid paymentId) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes(paymentId.ToString("D", CultureInfo.InvariantCulture)));
 
     private static bool IsAllowed(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':';
 }

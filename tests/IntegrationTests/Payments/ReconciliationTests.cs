@@ -3,11 +3,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Api.Background;
 using Payment.Application.Abstractions;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Payments;
-using Payment.Infrastructure.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
@@ -105,7 +106,7 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
 
         await using var dispatchScope = Factory.Services.CreateAsyncScope();
         var dispatch = dispatchScope
-            .ServiceProvider.GetRequiredService<PaymentSubmission>()
+            .ServiceProvider.GetRequiredService<OutboxDispatcher>()
             .DispatchAsync(messageId, Ct);
         await held.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct); // claimed, at the provider, not done
 
@@ -247,7 +248,7 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
         await using var scope = Factory.Services.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<CleanupJob>().RunAsync(Ct);
 
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         Assert.False(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == expired, Ct));
         Assert.True(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == live, Ct)); // not expired yet
         Assert.True(await db.IdempotencyRecords.AnyAsync(r => r.ResourceId == inProgress, Ct)); // never expires
@@ -284,7 +285,7 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
             $"UPDATE dbo.OutboxMessages SET ProcessedAt = NULL, LockedUntil = NULL, ClaimToken = NULL, NextAttemptAt = SYSUTCDATETIME() WHERE PaymentId = {paymentId}"
         );
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.OutboxMessages.Where(m => m.PaymentId == paymentId).Select(m => m.Id).SingleAsync(Ct);
     }
 
@@ -299,14 +300,14 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
     private async Task<PaymentStatus> StatusOfAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.Where(p => p.Id == paymentId).Select(p => p.Status).SingleAsync(Ct);
     }
 
     private async Task<int> InboxCountAsync(Guid paymentId, string type)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.InboxMessages.CountAsync(m => m.PaymentId == paymentId && m.Type == type, Ct);
     }
 
@@ -343,7 +344,7 @@ public sealed class ReconciliationTests(SqlServerFixture sqlServer) : ApiTestBas
         using var response = await PostPaymentAsync(client, obligationId, 300m);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         await using var scope = factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.Where(p => p.ObligationId == obligationId).Select(p => p.Id).SingleAsync(Ct);
     }
 }

@@ -1,7 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Payment.Infrastructure.Persistence;
-using Payment.Infrastructure.Persistence.Configurations;
+using Payment.Application.Persistence;
+using Payment.Application.Persistence.Configurations;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests.Investigation;

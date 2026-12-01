@@ -2,7 +2,7 @@ using System.Data;
 using System.Diagnostics;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 
 namespace Payment.LargeDataset;
 

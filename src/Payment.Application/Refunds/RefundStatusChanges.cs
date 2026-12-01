@@ -1,0 +1,29 @@
+using Microsoft.EntityFrameworkCore;
+using Payment.Application.Persistence;
+using Payment.Domain.Refunds;
+
+namespace Payment.Application.Refunds;
+
+/// <summary>Conditional refund status changes that respect the allowed transitions.</summary>
+public static class RefundStatusChanges
+{
+    /// <summary>One conditional UPDATE: a concurrent outcome is never overwritten. Returns rows changed.</summary>
+    public static Task<int> MoveAsync(
+        PaymentsDbContext db,
+        Guid refundId,
+        RefundStatus to,
+        DateTimeOffset now,
+        string? providerRefundId = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var sources = to.AllowedSources();
+        return db
+            .Refunds.Where(r => r.Id == refundId && sources.Contains(r.Status))
+            .ExecuteUpdateAsync(s =>
+                s.SetProperty(r => r.Status, to)
+                    .SetProperty(r => r.ProviderRefundId, r => providerRefundId ?? r.ProviderRefundId)
+                    .SetProperty(r => r.UpdatedAt, now)
+            );
+    }
+}

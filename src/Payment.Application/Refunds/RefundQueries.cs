@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Persistence;
 using Payment.Domain.Refunds;
 
 namespace Payment.Application.Refunds;
@@ -19,14 +20,14 @@ public sealed record RefundDetails(
 );
 
 /// <summary>Read side of refunds, always scoped to the calling partner.</summary>
-public sealed class RefundQueries(IApplicationDbContext db, ICurrentIdentity identity)
+public sealed class RefundQueries(PaymentsDbContext db, ICurrentIdentity identity)
 {
     public async Task<RefundDetails> GetAsync(Guid id, CancellationToken cancellationToken) =>
         await GetDetailsAsync(db, identity.PartnerId, id, cancellationToken)
         ?? throw new NotFoundException($"Refund {id} was not found.");
 
     internal static async Task<RefundDetails?> GetDetailsAsync(
-        IApplicationDbContext db,
+        PaymentsDbContext db,
         int partnerId,
         Guid id,
         CancellationToken cancellationToken

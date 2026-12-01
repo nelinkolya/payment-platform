@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Abstractions;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 
 namespace Payment.TestInfrastructure;
 

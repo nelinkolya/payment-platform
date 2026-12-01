@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Payment.Application.Persistence;
 using Payment.Domain.Ledger;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
-using Payment.Infrastructure.Persistence;
 
 namespace Payment.TestInfrastructure;
 

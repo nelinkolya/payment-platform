@@ -7,7 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Payment.Api.Background;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Refunds;
 using Payment.Domain.Payments;
 using Payment.TestInfrastructure;
@@ -157,26 +159,26 @@ public sealed class TraceCorrelationTests(SqlServerFixture sqlServer) : ApiTestB
     private async Task DispatchAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         var messageId = await db
             .OutboxMessages.Where(m => m.PaymentId == paymentId && m.RefundId == null)
             .Select(m => m.Id)
             .SingleAsync(Ct);
-        await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+        await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
     }
 
     private async Task DispatchRefundAsync(Guid refundId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         var messageId = await db.OutboxMessages.Where(m => m.RefundId == refundId).Select(m => m.Id).SingleAsync(Ct);
-        await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+        await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(messageId, Ct);
     }
 
     private async Task<PaymentStatus> StatusOfAsync(Guid paymentId)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         return await db.Payments.Where(p => p.Id == paymentId).Select(p => p.Status).SingleAsync(Ct);
     }
 }

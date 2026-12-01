@@ -1,5 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
-using Payment.Application.Abstractions;
+using Payment.Application.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.ConcurrencyTests;
@@ -28,7 +28,7 @@ public sealed class ConcurrentOutboxTests(SqlServerFixture sqlServer) : ApiTestB
             while (true)
             {
                 await using var scope = Factory.Services.CreateAsyncScope();
-                var store = scope.ServiceProvider.GetRequiredService<IOutboxStore>();
+                var store = scope.ServiceProvider.GetRequiredService<OutboxStore>();
                 if (await store.ClaimNextDueAsync(TimeSpan.FromMinutes(1), Ct) is not { } claim)
                 {
                     return mine;

@@ -4,10 +4,10 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.Application.Refunds;
 using Payment.Domain;
 using Payment.Domain.Obligations;
-using Payment.Infrastructure.Persistence;
 
 namespace Payment.TestInfrastructure;
 

@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Messaging;
+using Payment.Application.Persistence;
 using Payment.Application.Refunds;
 using Payment.Domain.Payments;
 
@@ -42,8 +42,7 @@ public enum ProviderEventResult
 /// nothing. Recording the event and applying it are one transaction.
 /// </summary>
 public sealed partial class CompletePaymentFromWebhookHandler(
-    IApplicationDbContext db,
-    IDatabaseErrors databaseErrors,
+    PaymentsDbContext db,
     PaymentCompletion completion,
     RefundCompletion refundCompletion,
     TimeProvider time,
@@ -89,7 +88,7 @@ public sealed partial class CompletePaymentFromWebhookHandler(
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (databaseErrors.IsUniqueKeyViolation(ex))
+        catch (DbUpdateException ex) when (SqlServerErrors.IsUniqueKeyViolation(ex))
         {
             await transaction.RollbackAsync(cancellationToken);
             LogDuplicate(logger, webhook.EventId!);

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Persistence;
 
 namespace Payment.Application.Payments;
 
@@ -22,7 +22,7 @@ namespace Payment.Application.Payments;
 /// written while holding the lock. Callers must not rely on entities they tracked before this call.
 /// </para>
 /// </remarks>
-public sealed class PaymentCompletion(IApplicationDbContext db, IObligationBalances balances, TimeProvider time)
+public sealed class PaymentCompletion(PaymentsDbContext db, ObligationBalances balances, TimeProvider time)
 {
     /// <returns>False when the payment was already final (nothing changed).</returns>
     public async Task<bool> CompleteAsync(

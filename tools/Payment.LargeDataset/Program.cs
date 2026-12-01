@@ -66,8 +66,8 @@ switch (args[0])
     case "measure":
         // The schema of this branch (e.g. new indexes) before measuring it.
         await using (
-            var db = new Payment.Infrastructure.Persistence.PaymentsDbContext(
-                new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Payment.Infrastructure.Persistence.PaymentsDbContext>()
+            var db = new Payment.Application.Persistence.PaymentsDbContext(
+                new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Payment.Application.Persistence.PaymentsDbContext>()
                     .UseSqlServer(connectionString, sql => sql.CommandTimeout(600))
                     .Options
             )

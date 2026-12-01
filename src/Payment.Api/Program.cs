@@ -4,8 +4,7 @@ using Payment.Api.Background;
 using Payment.Api.Identity;
 using Payment.Application;
 using Payment.Application.Common;
-using Payment.Infrastructure;
-using Payment.Infrastructure.Persistence;
+using Payment.Application.Persistence;
 using Payment.ServiceDefaults;
 
 var builder = WebApplication.CreateBuilder(args);

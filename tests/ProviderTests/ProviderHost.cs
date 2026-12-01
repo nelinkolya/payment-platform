@@ -8,8 +8,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MockPaymentProvider.Simulation;
+using Payment.Application;
 using Payment.Application.Abstractions;
-using Payment.Infrastructure;
 using Payment.TestInfrastructure;
 
 namespace Payment.ProviderTests;
