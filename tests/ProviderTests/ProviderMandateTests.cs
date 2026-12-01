@@ -57,7 +57,11 @@ public sealed class ProviderMandateTests(SqlServerFixture sqlServer) : IAsyncLif
         var result = await client.RegisterMandateAsync(mandateId, "6789", Ct);
         var again = await client.RegisterMandateAsync(mandateId, "6789", Ct);
 
-        Assert.Equal(Assert.IsType<ProviderSubmission.Accepted>(result), again);
+        var accepted = Assert.IsType<ProviderSubmission.Accepted>(result);
+        Assert.Equal(accepted, again);
+        // The lookup the dispatcher uses to settle a refusal finds exactly that one.
+        Assert.Equal([accepted.ProviderPaymentId], await client.LookupMandatesAsync(mandateId, Ct));
+        Assert.Empty(await client.LookupMandatesAsync(Guid.NewGuid(), Ct));
     }
 
     [Fact]
@@ -67,7 +71,8 @@ public sealed class ProviderMandateTests(SqlServerFixture sqlServer) : IAsyncLif
 
         var result = await client.RegisterMandateAsync(Guid.NewGuid(), "0013", Ct);
 
-        Assert.IsType<ProviderSubmission.Rejected>(result);
+        // The provider's own code, not just the status: the operator sees why.
+        Assert.Equal(new ProviderSubmission.Rejected("account_rejected"), result);
     }
 
     [Fact]

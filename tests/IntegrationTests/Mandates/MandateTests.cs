@@ -273,6 +273,59 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
     }
 
     [Fact]
+    public async Task Revoking_from_a_stale_screen_never_revokes_a_newer_mandate()
+    {
+        // Operator A still shows mandate X. Operator B revoked X and created Y meanwhile.
+        var obligationId = await CreateObligationAsync(1000m);
+        var x = await ReadAsync(await PostMandateAsync(obligationId, "6789"));
+        using (await RevokeAsync(obligationId, mandateId: x.Id)) { }
+        var y = await ReadAsync(await PostMandateAsync(obligationId, "1111"));
+
+        using var stale = await RevokeAsync(obligationId, mandateId: x.Id);
+
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode); // X is revoked: answered as it is
+        Assert.Equal(MandateStatus.Active, await StatusOfAsync(y.Id));
+    }
+
+    [Fact]
+    public async Task A_revocation_the_provider_never_confirmed_is_sent_again_by_revoking_again()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var mandate = await ReadAsync(await PostMandateAsync(obligationId, "6789"));
+        Provider.RevocationUnavailable = true;
+        using (await RevokeAsync(obligationId, mandateId: mandate.Id)) { }
+
+        // Its outbox message gave up (provider down for too long).
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            await db
+                .OutboxMessages.Where(m => m.MandateId == mandate.Id && m.Type == OutboxMessage.RevokeMandate)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.ProcessedAt, DateTimeOffset.UtcNow), Ct);
+        }
+
+        Provider.RevocationUnavailable = false;
+        var result = await ReadAsync(await RevokeAsync(obligationId, mandateId: mandate.Id));
+
+        Assert.NotNull(result.ProviderRevokedAt);
+        Assert.Equal(2, await MessageCountAsync(mandate.Id, OutboxMessage.RevokeMandate));
+        Assert.Single(Provider.MandateRevocations, id => id == mandate.ProviderMandateId);
+    }
+
+    [Fact]
+    public async Task Revoking_a_mandate_of_another_obligation_is_not_found()
+    {
+        var first = await CreateObligationAsync(1000m);
+        var second = await CreateObligationAsync(1000m);
+        var mandate = await ReadAsync(await PostMandateAsync(first, "6789"));
+
+        using var response = await RevokeAsync(second, mandateId: mandate.Id);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(MandateStatus.Active, await StatusOfAsync(mandate.Id));
+    }
+
+    [Fact]
     public async Task Another_partner_sees_nothing_and_writes_need_an_operator()
     {
         var obligationId = await CreateObligationAsync(1000m);
@@ -295,7 +348,7 @@ public sealed class MandateTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSe
         var obligationId = await CreateObligationAsync(100m);
         using var client = ClientFor();
         using (var read = await client.GetAsync($"/api/obligations/{obligationId}/mandate", Ct))
-        using (var revoke = await RevokeAsync(obligationId))
+        using (var revoke = await RevokeAsync(obligationId, mandateId: Guid.NewGuid()))
         {
             Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, revoke.StatusCode);

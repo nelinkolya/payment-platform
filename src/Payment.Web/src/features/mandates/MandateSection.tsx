@@ -17,7 +17,14 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>
 
 /** The obligation's direct-debit mandate: register one, see its state, revoke it (ADR 0015). */
-export function MandateSection({ obligationId }: { obligationId: number }) {
+export function MandateSection({
+  obligationId,
+  obligationActive,
+}: {
+  obligationId: number
+  /** Only an active obligation can get a mandate (a paid-off one would answer 409). */
+  obligationActive: boolean
+}) {
   const mandate = useMandate(obligationId)
 
   if (mandate.isPending) return <p className="muted">Loading mandate…</p>
@@ -33,7 +40,10 @@ export function MandateSection({ obligationId }: { obligationId: number }) {
   return (
     <div aria-label="Mandate">
       {m && <MandateState mandate={m} />}
-      {!live && <CreateMandateForm key={m?.id ?? 'none'} obligationId={obligationId} />}
+      {!live && obligationActive && (
+        <CreateMandateForm key={m?.id ?? 'none'} obligationId={obligationId} />
+      )}
+      {!live && !obligationActive && <p className="muted">The obligation is paid off.</p>}
     </div>
   )
 }
@@ -57,7 +67,9 @@ function MandateState({ mandate }: { mandate: Mandate }) {
         <button
           type="button"
           disabled={revoke.isPending}
-          onClick={() => revoke.mutate({ obligationId: mandate.obligationId })}
+          onClick={() =>
+            revoke.mutate({ obligationId: mandate.obligationId, mandateId: mandate.id })
+          }
         >
           {revoke.isPending ? 'Revoking…' : 'Revoke mandate'}
         </button>

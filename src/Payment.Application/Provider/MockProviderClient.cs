@@ -87,7 +87,8 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
             new Uri("mandates", UriKind.Relative),
             mandateId,
             new MandateRequest(mandateId.ToString(), accountLast4),
-            cancellationToken
+            cancellationToken,
+            refusalCodeFromBody: true
         );
 
     /// <summary>
@@ -160,7 +161,8 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
         Uri path,
         Guid id,
         object body,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool refusalCodeFromBody = false
     )
     {
         HttpResponseMessage response;
@@ -235,8 +237,10 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
                 && !hadAmbiguousAttempt
             )
             {
+                // For mandates the provider's own code (e.g. account_rejected) is what the operator needs to see.
+                var code = refusalCodeFromBody ? await ProblemCodeAsync(response, cancellationToken) : null;
                 return new ProviderSubmission.Rejected(
-                    string.Create(CultureInfo.InvariantCulture, $"provider_rejected_{status}")
+                    code ?? string.Create(CultureInfo.InvariantCulture, $"provider_rejected_{status}")
                 );
             }
 
@@ -287,6 +291,27 @@ internal sealed class MockProviderClient(HttpClient http) : IPaymentProviderClie
     }
 
     private sealed record MandateLookup(string Id, DateTimeOffset CreatedAt);
+
+    private static async Task<string?> ProblemCodeAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(
+                await response.Content.ReadAsStreamAsync(cancellationToken),
+                cancellationToken: cancellationToken
+            );
+            return document.RootElement.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String
+                ? code.GetString()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken) =>
         LookupAsync(new Uri($"refunds?merchantReference={refundId}", UriKind.Relative), cancellationToken);

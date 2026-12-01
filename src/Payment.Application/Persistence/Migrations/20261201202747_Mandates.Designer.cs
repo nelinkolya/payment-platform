@@ -12,8 +12,8 @@ using Payment.Application.Persistence;
 namespace Payment.Application.Persistence.Migrations;
 
 [DbContext(typeof(PaymentsDbContext))]
-[Migration("20261201201233_Mandates")]
-partial class _20261201201233_Mandates
+[Migration("20261201202747_Mandates")]
+partial class _20261201202747_Mandates
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -200,7 +200,7 @@ partial class _20261201201233_Mandates
 
                 b.ToTable("OutboxMessages", t =>
                     {
-                        t.HasCheckConstraint("CK_OutboxMessages_Subject", "([PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
+                        t.HasCheckConstraint("CK_OutboxMessages_Subject", "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
                     });
             });
 

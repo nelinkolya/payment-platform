@@ -351,11 +351,38 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         return await (client ?? own!).SendAsync(request, Ct);
     }
 
-    /// <summary>POST /api/obligations/{id}/mandate/revoke.</summary>
-    protected async Task<HttpResponseMessage> RevokeAsync(int obligationId, HttpClient? client = null)
+    /// <summary>
+    /// POST /api/obligations/{id}/mandates/{mandateId}/revoke. Without <paramref name="mandateId"/>: the
+    /// obligation's live mandate, else its newest (or a random id if it has none, which answers 404).
+    /// </summary>
+    protected async Task<HttpResponseMessage> RevokeAsync(
+        int obligationId,
+        HttpClient? client = null,
+        Guid? mandateId = null
+    )
     {
+        if (mandateId is null)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            mandateId = await db
+                .Mandates.Where(m => m.ObligationId == obligationId)
+                .OrderByDescending(m =>
+                    m.Status == Payment.Domain.Mandates.MandateStatus.Pending
+                    || m.Status == Payment.Domain.Mandates.MandateStatus.Active
+                )
+                .ThenByDescending(m => m.CreatedAt)
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(Ct)
+                ?? Guid.NewGuid();
+        }
+
         using var own = client is null ? ClientFor() : null;
-        return await (client ?? own!).PostAsync($"/api/obligations/{obligationId}/mandate/revoke", content: null, Ct);
+        return await (client ?? own!).PostAsync(
+            $"/api/obligations/{obligationId}/mandates/{mandateId}/revoke",
+            content: null,
+            Ct
+        );
     }
 
     protected static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)

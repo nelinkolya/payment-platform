@@ -30,7 +30,7 @@ export const mandateKeys = {
 }
 
 const PENDING_POLL_MS = 2_000
-const PENDING_POLL_FOR_MS = 60_000
+const PENDING_POLLS = 30
 
 /** The latest mandate, or null when the obligation never had one (404). Polls while it is Pending. */
 export function useMandate(obligationId: number) {
@@ -48,15 +48,12 @@ export function useMandate(obligationId: number) {
     enabled: partner !== undefined,
     staleTime: 0,
     // Registration happens after the request (outbox): follow it until the provider has answered, but only
-    // for a while. A mandate still Pending after that is waiting on outbox retries (minutes apart): polling
-    // every 2 s would only add load; a reload or window focus still refreshes it.
-    refetchInterval: (query) => {
-      const mandate = query.state.data
-      return mandate?.status === 'Pending' &&
-        Date.now() - Date.parse(mandate.createdAt) < PENDING_POLL_FOR_MS
+    // for a while (counted in our own fetches, not by comparing our clock with the server's createdAt). A
+    // mandate still Pending after that waits on outbox retries minutes apart; focus or reload refreshes it.
+    refetchInterval: (query) =>
+      query.state.data?.status === 'Pending' && query.state.dataUpdateCount < PENDING_POLLS
         ? PENDING_POLL_MS
-        : false
-    },
+        : false,
   })
 }
 
@@ -103,14 +100,18 @@ export function useCreateMandate() {
   })
 }
 
-/** Revoking is idempotent on the server (a revoked mandate answers as it is), so a retry is safe. */
+/**
+ * Revokes the mandate on screen, by its id: never "whatever is live now", which after another operator's
+ * revoke-and-recreate (or this retry) could be a newer mandate. Idempotent on the server, so a retry is safe.
+ */
 export function useRevokeMandate() {
   const { store, refreshOnConflict } = useMandateCache()
   return useMutation({
-    mutationFn: (input: { obligationId: number }) =>
-      apiRequest<Mandate>(`/api/obligations/${input.obligationId}/mandate/revoke`, {
-        method: 'POST',
-      }),
+    mutationFn: (input: { obligationId: number; mandateId: string }) =>
+      apiRequest<Mandate>(
+        `/api/obligations/${input.obligationId}/mandates/${input.mandateId}/revoke`,
+        { method: 'POST' },
+      ),
     retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
     retryDelay: 300,
     onSuccess: store,

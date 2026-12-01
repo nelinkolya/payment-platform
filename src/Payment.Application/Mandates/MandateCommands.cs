@@ -99,23 +99,29 @@ public sealed class MandateCommands(
         );
     }
 
-    /// <summary>Revokes the obligation's latest mandate. Revoking a revoked one answers it as it is.</summary>
-    public async Task<MandateDetails> RevokeAsync(int obligationId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Revokes the mandate the operator was looking at, by its id: never "whatever mandate is live now", which
+    /// after another operator's revoke-and-recreate (or a retried request) would be a different, new one.
+    /// Revoking a revoked mandate answers it as it is; if the provider never confirmed that revocation (its
+    /// outbox message gave up) and nothing is queued for it, the revocation is sent again.
+    /// </summary>
+    public async Task<MandateDetails> RevokeAsync(int obligationId, Guid mandateId, CancellationToken cancellationToken)
     {
         var operatorId = identity.OperatorId ?? throw new OperatorRequiredException();
         db.ChangeTracker.Clear();
         long? outboxId = null;
-        Guid mandateId;
 
         await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
             await LockOwnObligationAsync(obligationId, cancellationToken);
-            mandateId = await MandateQueries.LatestIdAsync(db, identity.PartnerId, obligationId, cancellationToken)
-                ?? throw new NotFoundException($"Obligation {obligationId} has no mandate.");
             // Read under the obligation's lock: no other revocation can be between this read and the write.
-            var mandate = await db.Mandates.SingleAsync(m => m.Id == mandateId, cancellationToken);
+            var mandate = await db.Mandates.SingleOrDefaultAsync(
+                m => m.Id == mandateId && m.ObligationId == obligationId && m.PartnerId == identity.PartnerId,
+                cancellationToken
+            ) ?? throw new NotFoundException($"Mandate {mandateId} of obligation {obligationId} was not found.");
             var now = time.GetUtcNow();
-            if (mandate.Revoke(operatorId, now))
+            var send = mandate.Revoke(operatorId, now) || await ProviderNeverHeardAsync(mandateId, cancellationToken);
+            if (send)
             {
                 var message = OutboxMessage.ForMandate(OutboxMessage.RevokeMandate, mandate.Id, now, DueAt(now));
                 db.OutboxMessages.Add(message);
@@ -133,6 +139,37 @@ public sealed class MandateCommands(
 
         return await MandateQueries.GetDetailsAsync(db, identity.PartnerId, mandateId, CancellationToken.None)
             ?? throw new InvalidOperationException($"Mandate {mandateId} disappeared after revocation.");
+    }
+
+    /// <summary>
+    /// An already revoked mandate whose revocation no outbox message will deliver any more (the last one gave
+    /// up) and the provider never confirmed.
+    /// </summary>
+    /// <remarks>
+    /// The order matters. The dispatcher records the provider's confirmation (<c>ProviderRevokedAt</c>) before it
+    /// closes its message, so we look for an open message first and only then read the confirmation. The other
+    /// way round, a revocation being confirmed between the two reads looks like "closed and never confirmed",
+    /// and a second message goes out (caught by <c>ConcurrentMandateTests</c>).
+    /// </remarks>
+    private async Task<bool> ProviderNeverHeardAsync(Guid mandateId, CancellationToken cancellationToken)
+    {
+        var revocations = db.OutboxMessages.Where(m =>
+            m.MandateId == mandateId && m.Type == OutboxMessage.RevokeMandate
+        );
+        if (
+            await revocations.AnyAsync(m => m.ProcessedAt == null, cancellationToken)
+            || !await revocations.AnyAsync(cancellationToken)
+        )
+        {
+            return false;
+        }
+
+        var confirmed = await db
+            .Mandates.AsNoTracking()
+            .Where(m => m.Id == mandateId)
+            .Select(m => m.ProviderRevokedAt)
+            .SingleAsync(cancellationToken);
+        return confirmed is null;
     }
 
     /// <summary>One transaction: key record, obligation lock, mandate, outbox message. Null if the key was taken.</summary>

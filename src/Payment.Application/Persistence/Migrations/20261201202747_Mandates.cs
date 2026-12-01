@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Payment.Application.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201201233_Mandates : Migration
+public partial class _20261201202747_Mandates : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -81,7 +81,7 @@ public partial class _20261201201233_Mandates : Migration
         migrationBuilder.AddCheckConstraint(
             name: "CK_OutboxMessages_Subject",
             table: "OutboxMessages",
-            sql: "([PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
+            sql: "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
 
         migrationBuilder.CreateIndex(
             name: "IX_Mandates_CreatedByOperatorId",

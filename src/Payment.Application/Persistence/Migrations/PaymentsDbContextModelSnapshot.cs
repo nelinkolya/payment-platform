@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201201233_Mandates";
+    public override string LastMigrationId => "20261201202747_Mandates";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -202,7 +202,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.ToTable("OutboxMessages", t =>
                     {
-                        t.HasCheckConstraint("CK_OutboxMessages_Subject", "([PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
+                        t.HasCheckConstraint("CK_OutboxMessages_Subject", "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
                     });
             });
 

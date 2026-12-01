@@ -92,8 +92,11 @@ internal static class Endpoints
                 CancellationToken ct
             ) => ToResult(await commands.CreateAsync(id, command, idempotencyKey, ct), http)
         );
-        obligations.MapPost("/{id:int}/mandate/revoke", (int id, MandateCommands commands, CancellationToken ct) =>
-            commands.RevokeAsync(id, ct)
+        // By the mandate's id: the operator revokes the mandate on their screen, never whichever one is live now.
+        obligations.MapPost(
+            "/{id:int}/mandates/{mandateId:guid}/revoke",
+            (int id, Guid mandateId, MandateCommands commands, CancellationToken ct) =>
+                commands.RevokeAsync(id, mandateId, ct)
         );
 
         var payments = api.MapGroup("/payments").WithTags("Payments");

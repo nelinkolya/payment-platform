@@ -11,11 +11,11 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
 {
     public void Configure(EntityTypeBuilder<OutboxMessage> builder)
     {
-        // Every message is about a payment (and maybe its refund) or about a mandate.
+        // Every message is about a payment (and maybe its refund) or about a mandate, matching its type.
         builder.ToTable("OutboxMessages", table =>
             table.HasCheckConstraint(
                 "CK_OutboxMessages_Subject",
-                "([PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)"
+                "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)"
             )
         );
         builder.Property(m => m.Type).HasMaxLength(50).IsUnicode(false).IsRequired();

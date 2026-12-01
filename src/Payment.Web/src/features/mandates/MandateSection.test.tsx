@@ -52,7 +52,7 @@ describe('Mandate section', () => {
       }),
     )
     const user = userEvent.setup()
-    renderInApp(<MandateSection obligationId={1} />)
+    renderInApp(<MandateSection obligationId={1} obligationActive />)
 
     const form = await screen.findByRole('form', { name: 'Create mandate' })
     fireEvent.change(within(form).getByLabelText('Account (last 4 digits)'), {
@@ -77,7 +77,7 @@ describe('Mandate section', () => {
       }),
     )
     const user = userEvent.setup()
-    renderInApp(<MandateSection obligationId={1} />)
+    renderInApp(<MandateSection obligationId={1} obligationActive />)
     const form = await screen.findByRole('form', { name: 'Create mandate' })
     fireEvent.change(within(form).getByLabelText('Account (last 4 digits)'), {
       target: { value: '12a' },
@@ -93,14 +93,14 @@ describe('Mandate section', () => {
   it('revokes an active mandate and then offers a new one', async () => {
     server.use(
       http.get('/api/obligations/1/mandate', () => HttpResponse.json(makeMandate())),
-      http.post('/api/obligations/1/mandate/revoke', () =>
+      http.post('/api/obligations/1/mandates/m-1/revoke', () =>
         HttpResponse.json(
           makeMandate({ status: 'Revoked', revokedBy: 'alice', revokedAt: '2026-12-01T16:00:00Z' }),
         ),
       ),
     )
     const user = userEvent.setup()
-    renderInApp(<MandateSection obligationId={1} />)
+    renderInApp(<MandateSection obligationId={1} obligationActive />)
 
     await user.click(await screen.findByRole('button', { name: 'Revoke mandate' }))
 
@@ -111,5 +111,12 @@ describe('Mandate section', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Revoke mandate' })).not.toBeInTheDocument(),
     )
+  })
+
+  it('offers no new mandate for a paid-off obligation', async () => {
+    renderInApp(<MandateSection obligationId={1} obligationActive={false} />)
+
+    expect(await screen.findByText('The obligation is paid off.')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: 'Create mandate' })).not.toBeInTheDocument()
   })
 })

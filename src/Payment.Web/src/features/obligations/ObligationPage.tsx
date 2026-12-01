@@ -35,7 +35,7 @@ export function ObligationPage() {
         {formatMoney(o.reservedAmount)}, available {formatMoney(o.availableAmount)}
       </p>
       <h3>Direct-debit mandate</h3>
-      <MandateSection obligationId={o.id} />
+      <MandateSection obligationId={o.id} obligationActive={o.status === 'Active'} />
       <h3>Payment schedule</h3>
       <ScheduleSection obligationId={o.id} />
     </section>

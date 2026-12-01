@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Payment.Application.Mandates;
 using Payment.Application.Messaging;
 using Payment.Application.Persistence;
 using Payment.TestInfrastructure;
@@ -43,14 +45,16 @@ public sealed class ConcurrentMandateTests(SqlServerFixture sqlServer) : ApiTest
         for (var round = 0; round < Rounds; round++)
         {
             var obligationId = await CreateObligationAsync(1000m);
+            Guid mandateId;
             using (var created = await PostMandateAsync(obligationId, "6789"))
             {
                 Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+                mandateId = (await created.Content.ReadFromJsonAsync<MandateDetails>(Json, Ct))!.Id;
             }
 
             var statuses = await Concurrently.RunAsync(10, async _ =>
             {
-                using var response = await RevokeAsync(obligationId);
+                using var response = await RevokeAsync(obligationId, mandateId: mandateId);
                 return response.StatusCode;
             });
 
@@ -66,6 +70,8 @@ public sealed class ConcurrentMandateTests(SqlServerFixture sqlServer) : ApiTest
                     .CountAsync(Ct)
             );
             Assert.Equal(1, messages);
+            // Dispatched inline by the one request that revoked: the provider hears it once.
+            Assert.Single(Provider.MandateRevocations, id => id == FakePaymentProvider.ProviderMandateIdFor(mandateId));
         }
     }
 
