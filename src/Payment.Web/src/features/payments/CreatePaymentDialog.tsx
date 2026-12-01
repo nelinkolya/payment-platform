@@ -18,6 +18,7 @@ const schema = z.object({
     .trim()
     .regex(AMOUNT_PATTERN, 'Enter an amount with at most 2 decimal places, e.g. 300.50')
     .refine((value) => Number(value) > 0, 'Amount must be greater than zero'),
+  faster: z.boolean(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -66,8 +67,12 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedCh
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: resume
-      ? { obligationId: String(resume.obligationId), amount: resume.amount }
-      : { obligationId: '', amount: '' },
+      ? {
+          obligationId: String(resume.obligationId),
+          amount: resume.amount,
+          faster: resume.faster ?? false,
+        }
+      : { obligationId: '', amount: '', faster: false },
   })
 
   useEffect(() => {
@@ -112,7 +117,12 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedCh
       })
       return
     }
-    await send({ obligationId: Number(values.obligationId), amount: values.amount, idempotencyKey })
+    await send({
+      obligationId: Number(values.obligationId),
+      amount: values.amount,
+      idempotencyKey,
+      faster: values.faster,
+    })
   })
 
   const busy = isSubmitting || createPayment.isPending
@@ -183,6 +193,10 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedCh
             </p>
           )}
           {errors.amount && <p className="field-error">{errors.amount.message}</p>}
+          <label className="checkbox">
+            <input type="checkbox" {...register('faster')} />
+            Faster payment (decided at once by the provider)
+          </label>
         </fieldset>
         {errors.root && (
           <p role="alert" className="field-error">

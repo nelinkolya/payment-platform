@@ -111,6 +111,19 @@ public sealed class OutboxMessage
 
     public DateTimeOffset? ProcessedAt { get; private set; }
 
+    /// <summary>
+    /// When an attempt last reached the point of calling the provider (set before the call). A message seen with
+    /// this set has possibly been delivered already, even if no attempt was counted (the process died after the
+    /// provider accepted but before recording it): a refusal then proves nothing.
+    /// </summary>
+    public DateTimeOffset? SentAt { get; private set; }
+
+    /// <summary>
+    /// No earlier attempt could have reached the provider: neither counted nor started. Only then is an outright
+    /// refusal proof that nothing was charged (or registered).
+    /// </summary>
+    public bool IsFirstDelivery => Attempts == 0 && SentAt is null;
+
     public string? LastError { get; private set; }
 }
 

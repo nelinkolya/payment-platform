@@ -4,7 +4,15 @@ using MockPaymentProvider.Simulation;
 
 namespace MockPaymentProvider.Payments;
 
-public sealed record SubmitPaymentRequest(string? MerchantReference, decimal Amount, string? Currency);
+/// <param name="MandateId">A direct debit under this mandate (phase 6c): refused if the mandate is revoked.</param>
+/// <param name="Route"><c>standard</c> (default) or <c>faster</c>: decided without the processing delay.</param>
+public sealed record SubmitPaymentRequest(
+    string? MerchantReference,
+    decimal Amount,
+    string? Currency,
+    string? MandateId = null,
+    string? Route = null
+);
 
 public sealed record ProviderPaymentResponse(
     string Id,
@@ -115,6 +123,29 @@ internal static class PaymentEndpoints
             return Replay(earlier, request, http, simulation);
         }
 
+        // A debit under a mandate the customer revoked is refused outright: nothing is taken (ADR 0016).
+        Guid? mandateId = null;
+        if (request.MandateId is { } mandateText)
+        {
+            var mandate = Guid.TryParse(mandateText, out var parsed)
+                ? await db.Mandates.AsNoTracking().SingleOrDefaultAsync(m => m.Id == parsed, ct)
+                : null;
+            if (mandate is null || mandate.Status != Mandates.ProviderMandateStatus.Active)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Debit refused",
+                    detail: "The mandate does not exist or was revoked.",
+                    extensions: new Dictionary<string, object?>
+                    {
+                        ["code"] = mandate is null ? "mandate_not_found" : "mandate_revoked",
+                    }
+                );
+            }
+
+            mandateId = mandate.Id;
+        }
+
         // Only a request that is really processed can hang; a replay answers at once.
         var timeout = simulation.NextTimeout();
         if (timeout?.Mode == TimeoutMode.BeforeProcessing)
@@ -130,7 +161,9 @@ internal static class PaymentEndpoints
             request.Amount,
             request.Currency!,
             idempotencyKey,
-            now
+            now,
+            mandateId,
+            request.Route == ProviderPayment.FasterRoute
         );
         db.Payments.Add(payment);
         try
@@ -173,6 +206,8 @@ internal static class PaymentEndpoints
             earlier.MerchantReference != request.MerchantReference
             || earlier.Amount != request.Amount
             || earlier.Currency != request.Currency
+            || earlier.MandateId?.ToString() != request.MandateId
+            || earlier.Faster != (request.Route == ProviderPayment.FasterRoute)
         )
         {
             return Results.Problem(
@@ -203,6 +238,11 @@ internal static class PaymentEndpoints
         if (request.Currency is not "USD")
         {
             errors["currency"] = ["Only USD is supported."];
+        }
+
+        if (request.Route is not (null or "standard" or ProviderPayment.FasterRoute))
+        {
+            errors["route"] = ["standard or faster."];
         }
 
         return errors;

@@ -314,15 +314,15 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] Створення та відкликання mandate у застосунку: outbox, ідемпотентність, один живий mandate на зобов'язання (6b).
 - [x] Графік платежів (`PaymentSchedule`): розподіл суми за spec §2, редагування дат і сум, скасування запланованого списання — наївно, без `rowversion` (6a).
 - [x] Планування платежів з урахуванням вихідних та свят: наступний робочий день, свята ФРС у `BankHolidays` (6a).
-- [ ] Partial payments, early repayment, faster payments (окремий маршрут у симуляції).
+- [x] Partial payments, early repayment, faster payments (окремий маршрут у симуляції) (6c: ручний платіж покриває частини зі строком, решта обрізає з кінця; `faster`).
 - [x] Перерахунок графіка після дострокового платежу: обрізання з кінця в `PaymentCompletion` (6a).
-- [ ] Конкуренція ручного й автоматичного платежу (перевикористати механізми фаз 2–3).
-- [ ] Повторний запуск Hangfire job після падіння сервісу.
-- [ ] Стабільний ключ для кожного запланованого списання.
+- [x] Конкуренція ручного й автоматичного платежу (перевикористати механізми фаз 2–3) (6c, `ConcurrentDebitTests`).
+- [x] Повторний запуск Hangfire job після падіння сервісу (6c: стан частини під lock + унікальний індекс).
+- [x] Стабільний ключ для кожного запланованого списання (6c: частина графіка — `UX_Payments_Instalment_Live`).
 
 Використовувати `TimeProvider` і контрольований календар для тестування. Timezone — America/New_York, календар — свята Federal Reserve (spec §6), перенесення — на наступний робочий день.
 
-Фаза 6 розбита на PR: **6a** — графік платежів, календар робочих днів, обрізання графіка після дострокового погашення, сторінка зобов'язання в UI ([ADR 0014](adr/0014-payment-schedule.md), [scenarios/payment-schedule.md](scenarios/payment-schedule.md)); **6b** — mandates: провайдер, реєстрація й відкликання через outbox, UI ([ADR 0015](adr/0015-mandates.md), [scenarios/mandates.md](scenarios/mandates.md)); **6c** — автоматичні списання за графіком (Hangfire, стабільний ключ на частину, конкуренція ручного й автоматичного платежу, повторний запуск після падіння, faster payments).
+Фаза 6 розбита на PR: **6a** — графік платежів, календар робочих днів, обрізання графіка після дострокового погашення, сторінка зобов'язання в UI ([ADR 0014](adr/0014-payment-schedule.md), [scenarios/payment-schedule.md](scenarios/payment-schedule.md)); **6b** — mandates: провайдер, реєстрація й відкликання через outbox, UI ([ADR 0015](adr/0015-mandates.md), [scenarios/mandates.md](scenarios/mandates.md)); **6c** — автоматичні списання за графіком ([ADR 0016](adr/0016-scheduled-debits.md), [scenarios/scheduled-debits.md](scenarios/scheduled-debits.md)).
 
 ### Фаза 7. Optimistic concurrency та SignalR
 
@@ -392,4 +392,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 6c: автоматичні списання за графіком — Hangfire job, стабільний ключ на частину графіка, mandate як умова списання, конкуренція ручного й автоматичного платежу, повторний запуск після падіння, faster payments. Фази 6a ([ADR 0014](adr/0014-payment-schedule.md)) і 6b ([ADR 0015](adr/0015-mandates.md)) завершені.
+Фаза 7: optimistic concurrency (`rowversion`, ETag / `If-Match` → 412) для графіка й mandate, SignalR для живих оновлень замість опитування, reconnect із refetch, Playwright із двома browser contexts. Фаза 6 завершена (6a [ADR 0014](adr/0014-payment-schedule.md), 6b [ADR 0015](adr/0015-mandates.md), 6c [ADR 0016](adr/0016-scheduled-debits.md)).

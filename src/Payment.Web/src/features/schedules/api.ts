@@ -4,7 +4,13 @@ import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
 import { isUnknownOutcome } from '../payments/api'
 
-export type InstalmentStatus = 'Planned' | 'Cancelled' | 'Removed'
+/** ADR 0014/0016: Charging = its scheduled debit is in flight; Missed = the debit was declined (reschedule it). */
+export type InstalmentStatus = 'Planned' | 'Charging' | 'Paid' | 'Missed' | 'Cancelled' | 'Removed'
+
+/** What an operator may change or cancel. */
+export function isEditable(status: InstalmentStatus): boolean {
+  return status === 'Planned' || status === 'Missed'
+}
 
 export interface Instalment {
   id: string
@@ -39,6 +45,8 @@ export const scheduleKeys = {
     [...obligationKeys.all(partner), 'schedule', obligationId] as const,
 }
 
+const CHARGING_POLL_MS = 5_000
+
 /** The obligation's schedule, or null when it has none yet (404). */
 export function useSchedule(obligationId: number) {
   const partner = useIdentityStore((s) => s.identity?.partner)
@@ -55,6 +63,10 @@ export function useSchedule(obligationId: number) {
     enabled: partner !== undefined,
     // An early repayment trims the schedule in the background: refetch whenever the page opens.
     staleTime: 0,
+    // A scheduled debit in flight settles in the background (paid or missed): follow it, as the payments list
+    // does for its rows in flight. Live updates come with SignalR (phase 7).
+    refetchInterval: (query) =>
+      query.state.data?.instalments.some((i) => i.status === 'Charging') ? CHARGING_POLL_MS : false,
   })
 }
 

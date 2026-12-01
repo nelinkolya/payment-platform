@@ -17,6 +17,7 @@ internal static class HangfireSetup
     {
         builder.Services.AddScoped<ReconciliationJob>();
         builder.Services.AddScoped<CleanupJob>();
+        builder.Services.AddScoped<CollectionJob>();
         if (!IsEnabled(builder.Configuration))
         {
             return;
@@ -63,6 +64,11 @@ internal static class HangfireSetup
             CleanupJob.Id,
             job => job.RunAsync(CancellationToken.None),
             app.Services.GetRequiredService<IOptions<CleanupOptions>>().Value.Schedule
+        );
+        jobs.AddOrUpdate<CollectionJob>(
+            CollectionJob.Id,
+            job => job.RunAsync(CancellationToken.None),
+            app.Services.GetRequiredService<IOptions<Payment.Application.Schedules.CollectionOptions>>().Value.Schedule
         );
 
         if (app.Environment.IsDevelopment())

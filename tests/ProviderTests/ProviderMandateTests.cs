@@ -87,4 +87,50 @@ public sealed class ProviderMandateTests(SqlServerFixture sqlServer) : IAsyncLif
         Assert.IsType<ProviderSubmission.Accepted>(await client.RevokeMandateAsync(accepted.ProviderPaymentId, Ct));
         Assert.IsType<ProviderSubmission.Rejected>(await client.RevokeMandateAsync(Guid.NewGuid().ToString(), Ct));
     }
+
+    [Fact]
+    public async Task A_debit_under_a_revoked_mandate_is_refused_with_the_reason()
+    {
+        var client = _host.CreatePaymentApiClient();
+        var mandate = Assert.IsType<ProviderSubmission.Accepted>(
+            await client.RegisterMandateAsync(Guid.NewGuid(), "6789", Ct)
+        );
+        var routing = new PaymentRouting(mandate.ProviderPaymentId, Faster: false);
+
+        var whileActive = await client.SubmitAsync(Guid.NewGuid(), Payment.Domain.Money.FromDecimal(25m), routing, Ct);
+        await client.RevokeMandateAsync(mandate.ProviderPaymentId, Ct);
+        var afterRevoke = await client.SubmitAsync(Guid.NewGuid(), Payment.Domain.Money.FromDecimal(25m), routing, Ct);
+
+        Assert.IsType<ProviderSubmission.Accepted>(whileActive);
+        Assert.Equal(new ProviderSubmission.Rejected("mandate_revoked"), afterRevoke);
+    }
+
+    [Fact]
+    public async Task A_faster_payment_is_decided_without_the_processing_delay()
+    {
+        // The host's processing delay is an hour: only the faster route can be decided within this test.
+        var client = _host.CreatePaymentApiClient();
+        var paymentId = Guid.NewGuid();
+
+        Assert.IsType<ProviderSubmission.Accepted>(
+            await client.SubmitAsync(
+                paymentId,
+                Payment.Domain.Money.FromDecimal(25m),
+                new PaymentRouting(null, Faster: true),
+                Ct
+            )
+        );
+
+        ProviderCharge? charge = null;
+        for (var attempt = 0; attempt < 100 && charge?.State != ProviderChargeState.Succeeded; attempt++)
+        {
+            charge = (await client.LookupAsync(paymentId, Ct)).SingleOrDefault();
+            if (charge?.State != ProviderChargeState.Succeeded)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), Ct); // waiting for the provider's background queue
+            }
+        }
+
+        Assert.Equal(ProviderChargeState.Succeeded, charge?.State);
+    }
 }

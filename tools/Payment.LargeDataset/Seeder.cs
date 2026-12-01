@@ -117,7 +117,12 @@ internal sealed class Seeder(string connectionString, TextWriter log)
         }
 
         var random = new Random(20261201); // reproducible: the same data on every run
-        var operators = await ReadPairsAsync(connection, "SELECT Id, PartnerId FROM dbo.Operators", cancellationToken);
+        // Dashboard operators only: the system operator authors scheduled debits (ADR 0016), not seeded payments.
+        var operators = await ReadPairsAsync(
+            connection,
+            "SELECT Id, PartnerId FROM dbo.Operators WHERE Code <> 'system'",
+            cancellationToken
+        );
 
         // Customers: 90 % acme (partner 1), 10 % globex (partner 2), so one partner has most of the data.
         var customerTable = new DataTable();

@@ -81,7 +81,12 @@ public sealed class ProviderRefundTests(SqlServerFixture sqlServer) : IAsyncLife
         if (why == "pending")
         {
             await _host.SimulateAsync(new SimulationSettings { ProcessingDelayMs = 600_000 });
-            var submitted = await client.SubmitAsync(Guid.NewGuid(), Money.FromDecimal(40m), Ct);
+            var submitted = await client.SubmitAsync(
+                Guid.NewGuid(),
+                Money.FromDecimal(40m),
+                PaymentRouting.Standard,
+                Ct
+            );
             providerPaymentId = Assert.IsType<ProviderSubmission.Accepted>(submitted).ProviderPaymentId;
             await _host.SimulateAsync(new SimulationSettings { ProcessingDelayMs = 0 });
         }
@@ -117,7 +122,7 @@ public sealed class ProviderRefundTests(SqlServerFixture sqlServer) : IAsyncLife
     private static async Task<string> SucceededPaymentAsync(IPaymentProviderClient client, decimal amount)
     {
         var paymentId = Guid.NewGuid();
-        var submitted = await client.SubmitAsync(paymentId, Money.FromDecimal(amount), Ct);
+        var submitted = await client.SubmitAsync(paymentId, Money.FromDecimal(amount), PaymentRouting.Standard, Ct);
         var accepted = Assert.IsType<ProviderSubmission.Accepted>(submitted);
         await WaitForAsync(
             async () => (await client.LookupAsync(paymentId, Ct)).Single(),

@@ -267,4 +267,27 @@ describe('CreatePaymentDialog', () => {
 
     expect(keys[0]).not.toBe(keys[1])
   })
+
+  it('sends a faster payment only when asked, as part of the request', async () => {
+    let body = ''
+    server.use(
+      http.post('/api/payments', async ({ request }) => {
+        body = await request.text()
+        return HttpResponse.json(makePayment({ status: 'Processing', faster: true }), {
+          status: 201,
+        })
+      }),
+    )
+    const user = userEvent.setup()
+    renderInApp(<PaymentsPage />)
+    await screen.findByText('John Carter')
+    await user.click(screen.getByRole('button', { name: 'New payment' }))
+    await screen.findByRole('option', { name: /LN-1001/ })
+    await user.click(screen.getByRole('checkbox', { name: /Faster payment/ }))
+
+    await fill(user, '10.00')
+
+    await waitFor(() => expect(body).not.toBe(''))
+    expect(JSON.parse(body)).toEqual({ obligationId: 1, amount: 10, currency: 'USD', faster: true })
+  })
 })

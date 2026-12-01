@@ -20,6 +20,8 @@ Content-Type: application/json
 | `merchantReference` | Обов'язкове, до 100 символів. Payment API передає свій `payment.id`. |
 | `amount` | `> 0`, не більше двох знаків після коми. |
 | `currency` | Лише `USD`. |
+| `mandateId` | Необов'язковий (фаза 6c): списання за mandate-ом. Mandate немає або відкликано → **400** `mandate_not_found` / `mandate_revoked`, нічого не списано. |
+| `route` | Необов'язковий: `standard` (за замовчуванням) або `faster` — рішення без `processingDelayMs`. |
 
 Відповіді:
 

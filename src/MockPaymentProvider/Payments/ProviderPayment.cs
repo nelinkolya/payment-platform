@@ -11,6 +11,7 @@ public enum ProviderPaymentStatus
 public sealed class ProviderPayment
 {
     public const int MaxIdempotencyKeyLength = 100;
+    public const string FasterRoute = "faster";
 
     private ProviderPayment() { }
 
@@ -20,9 +21,13 @@ public sealed class ProviderPayment
         decimal amount,
         string currency,
         string? idempotencyKey,
-        DateTimeOffset createdAt
+        DateTimeOffset createdAt,
+        Guid? mandateId = null,
+        bool faster = false
     )
     {
+        MandateId = mandateId;
+        Faster = faster;
         Id = id;
         MerchantReference = merchantReference;
         Amount = amount;
@@ -55,6 +60,12 @@ public sealed class ProviderPayment
     public DateTimeOffset? CompletedAt { get; private set; }
 
     public DateTimeOffset? WebhookDeliveredAt { get; private set; }
+
+    /// <summary>A direct debit under this mandate (phase 6c), checked when the payment was accepted.</summary>
+    public Guid? MandateId { get; private set; }
+
+    /// <summary>The faster route: decided without the processing delay (the simulation's faster payments).</summary>
+    public bool Faster { get; private set; }
 
     /// <summary>W3C traceparent of the request that created it (null outside a trace).</summary>
     public string? TraceParent { get; private set; }
