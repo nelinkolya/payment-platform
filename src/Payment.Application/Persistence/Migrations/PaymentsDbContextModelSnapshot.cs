@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201213231_InstalmentRowVersion";
+    public override string LastMigrationId => "20261201214906_Notifications";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -207,6 +207,38 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("CK_OutboxMessages_Subject", "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)");
                     });
+            });
+
+        modelBuilder.Entity("Payment.Application.Notifications.Notification", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("Kinds")
+                    .HasColumnType("int");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.Property<DateTimeOffset?>("PublishedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Id")
+                    .HasDatabaseName("IX_Notifications_Pending")
+                    .HasFilter("[PublishedAt] IS NULL");
+
+                b.HasIndex("PublishedAt")
+                    .HasFilter("[PublishedAt] IS NOT NULL");
+
+                b.ToTable("Notifications");
             });
 
         modelBuilder.Entity("Payment.Application.Reconciliation.ReconciliationCheck", b =>

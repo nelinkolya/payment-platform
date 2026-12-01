@@ -28,7 +28,8 @@ public sealed record CleanupResult(
     int OutboxMessages,
     int InboxMessages,
     int ReconciliationChecks,
-    int RefundReconciliationChecks
+    int RefundReconciliationChecks,
+    int Notifications = 0
 );
 
 /// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
@@ -86,6 +87,12 @@ public sealed class MaintenanceCleanup(PaymentsDbContext db, IOptions<CleanupOpt
             ),
             cancellationToken
         );
-        return new CleanupResult(keys, outbox, inbox, checks, refundChecks);
+        // Published dashboard hints have no further use after a day (ADR 0018).
+        var notificationsBefore = now - TimeSpan.FromDays(1);
+        var notifications = await DeleteInBatchesAsync(
+            db.Notifications.Where(n => n.PublishedAt != null && n.PublishedAt <= notificationsBefore),
+            cancellationToken
+        );
+        return new CleanupResult(keys, outbox, inbox, checks, refundChecks, notifications);
     }
 }

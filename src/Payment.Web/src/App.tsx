@@ -6,9 +6,11 @@ import { SimulationPage } from './features/simulation/SimulationPage'
 import { ApiStatus } from './features/system/ApiStatus'
 import { useIdentityStore } from './identity/identityStore'
 import { IdentitySwitcher } from './identity/IdentitySwitcher'
+import { useLiveUpdates } from './live/useLiveUpdates'
 
 export default function App() {
   const hasIdentity = useIdentityStore((s) => s.identity !== null)
+  useLiveUpdates()
 
   return (
     <>

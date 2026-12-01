@@ -3,6 +3,7 @@ import { ApiError, apiRequest } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
 import { isUnknownOutcome } from '../payments/api'
+import { pollUnlessLive } from '../../live/liveStore'
 
 /** ADR 0014/0016: Charging = its scheduled debit is in flight; Missed = the debit was declined (reschedule it). */
 export type InstalmentStatus = 'Planned' | 'Charging' | 'Paid' | 'Missed' | 'Cancelled' | 'Removed'
@@ -68,7 +69,9 @@ export function useSchedule(obligationId: number) {
     // A scheduled debit in flight settles in the background (paid or missed): follow it, as the payments list
     // does for its rows in flight. Live updates come with SignalR (phase 7).
     refetchInterval: (query) =>
-      query.state.data?.instalments.some((i) => i.status === 'Charging') ? CHARGING_POLL_MS : false,
+      query.state.data?.instalments.some((i) => i.status === 'Charging')
+        ? pollUnlessLive(CHARGING_POLL_MS)
+        : false,
   })
 }
 

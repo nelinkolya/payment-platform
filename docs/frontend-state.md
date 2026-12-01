@@ -14,6 +14,7 @@
 | Частина, відкрита в діалозі редагування | `useState` у `ScheduleSection` — лише id | `ScheduleSection.tsx` | Сама частина читається з кешу запиту. Частина, що вже не `Planned`, закриває діалог; поля, що мають початкове значення (у React Hook Form — «чисті»), слідують за оновленням разом із їхніми помилками (`reset` з `keepDirtyValues`, `clearErrors`), змінені оператором — лишаються |
 | Поля форми графіка й редагування частини | React Hook Form | `CreateScheduleForm.tsx`, `EditInstalmentDialog.tsx` | Серверні коди (`not_a_business_day`, `schedule_exceeds_outstanding`…) мапляться на поля |
 | `Idempotency-Key` графіка | `useState(() => crypto.randomUUID())` у `CreateScheduleForm` | `CreateScheduleForm.tsx` | Один ключ на форму; після невідомого результату форма заморожена, лишається «Retry» з тим самим ключем |
+| Стан live-з'єднання (`connected`) | Zustand (`live/liveStore.ts`) | `useLiveUpdates.ts` | Client state: чи можна не опитувати. Підказка `changed` інвалідовує ключі; після reconnect — усі ключі партнера (ADR 0018) |
 | Список партнерів і операторів | TanStack Query cache, `staleTime: Infinity` | `identity/useIdentities.ts` | Майже не змінюється, тому повторно не завантажується |
 | Стан API (`/health/ready`) | TanStack Query, `refetchInterval` 15 с | `features/system/useApiHealth.ts` | Періодичне опитування — це server state |
 | Налаштування й лічильники симуляції провайдера | TanStack Query (`['simulation']`, не партнерський), `refetchInterval` 2 с | `features/simulation/api.ts` | Глобальний server state провайдера; відповідь PUT/reset кладеться в кеш через `setQueryData` |
@@ -61,7 +62,7 @@ scheduleKeys.detail(partner, id)    // ['obligations', 'acme', 'schedule', id] �
 | `refetchOnWindowFocus` | там само | Повернувся у вкладку — бачиш свіжі дані |
 | `refetchInterval` 10 с (`STATS_POLL_MS`), поки Pending > 0 або є refund у дорозі | `usePaymentStats` | Рідше, ніж список: агрегат читає індекс по всіх платежах партнера, а `Unknown` може висіти до reconciliation |
 | Довгий список: не опитується і не перезапитується при фокусі вкладки | `usePaymentScroll` | Перезапит infinite query повторює всі завантажені зрізи. Після власних змін — `resetQueries` (з першого зрізу) |
-| `refetchInterval` 2 с, поки на сторінці є незавершені платежі | `usePayments` | Статус змінюється після webhook-а без перезавантаження. У фазі 7 це замінить SignalR |
+| `refetchInterval` 2 с, поки на сторінці є незавершені платежі, **лише без live-з'єднання** | `usePayments` (і інші через `pollUnlessLive`) | З фази 7 зміни приходять SignalR-підказками; опитування — запасний шлях, поки з'єднання лежить |
 | Відстеження нового платежу до фіналу | `usePaymentUntilFinal` | Список опитується лише тоді, коли в ньому є «живі» рядки. Платіж, прихований фільтром, інакше ніколи б не оновився |
 
 ## Invalidation після мутації

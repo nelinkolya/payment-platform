@@ -331,10 +331,10 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] Два оператори одночасно редагують графік (7a: rowversion, If-Match → 412, UI конфлікту).
 - [x] Один скасовує заплановане списання, інший підтверджує його (або його запускає Hangfire job): скасування з версією, змінена списанням частина → 412 (7a).
 - [x] Webhook змінює статус під час редагування: обрізання графіка платежем змінює rowversion → застаріле редагування 412 (7a).
-- [ ] SignalR від'єднується під час обробки.
-- [ ] Після reconnect клієнт отримує актуальний стан через refetch.
+- [x] SignalR від'єднується під час обробки: підказки за час відключення втрачені свідомо, опитування — запасний шлях (7b).
+- [x] Після reconnect клієнт отримує актуальний стан через refetch (7b, Playwright `live-updates.spec.ts`).
 
-Фаза 7 розбита на PR: **7a** — optimistic concurrency ([ADR 0017](adr/0017-optimistic-concurrency.md), [scenarios/lost-edit.md](scenarios/lost-edit.md)); **7b** — SignalR.
+Фаза 7 розбита на PR: **7a** — optimistic concurrency ([ADR 0017](adr/0017-optimistic-concurrency.md), [scenarios/lost-edit.md](scenarios/lost-edit.md)); **7b** — SignalR ([ADR 0018](adr/0018-live-updates.md), [scenarios/live-updates.md](scenarios/live-updates.md)).
 
 Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
 
@@ -394,4 +394,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 7: optimistic concurrency (`rowversion`, ETag / `If-Match` → 412) для графіка й mandate, SignalR для живих оновлень замість опитування, reconnect із refetch, Playwright із двома browser contexts. Фаза 6 завершена (6a [ADR 0014](adr/0014-payment-schedule.md), 6b [ADR 0015](adr/0015-mandates.md), 6c [ADR 0016](adr/0016-scheduled-debits.md)).
+Фаза 8: extended pipeline (nightly / manual: concurrency × 1000, crash recovery, k6), k6 сценарії, підсумкові ADR і README з «історіями для співбесіди». Фаза 7 завершена (7a [ADR 0017](adr/0017-optimistic-concurrency.md), 7b [ADR 0018](adr/0018-live-updates.md)).

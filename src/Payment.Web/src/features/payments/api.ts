@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
+import { pollUnlessLive } from '../../live/liveStore'
 
 export const paymentStatuses = ['Reserved', 'Processing', 'Unknown', 'Succeeded', 'Failed'] as const
 export type PaymentStatus = (typeof paymentStatuses)[number]
@@ -181,7 +182,7 @@ export function usePayments(filters: PaymentFilters, enabled = true) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === partner ? previous : undefined,
     refetchInterval: (query) =>
-      query.state.data?.items.some(isInFlight) ? IN_FLIGHT_POLL_MS : false,
+      query.state.data?.items.some(isInFlight) ? pollUnlessLive(IN_FLIGHT_POLL_MS) : false,
   })
 }
 
@@ -201,7 +202,7 @@ export function usePaymentStats() {
     refetchInterval: (query) =>
       query.state.data &&
       (query.state.data.pendingCount > 0 || query.state.data.refundsInFlight > 0)
-        ? STATS_POLL_MS
+        ? pollUnlessLive(STATS_POLL_MS)
         : false,
   })
 }
@@ -332,7 +333,7 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
     queryFn: ({ signal }) => apiRequest<Payment>(`/api/payments/${id}`, { signal }),
     enabled: partner !== undefined,
     refetchInterval: (q) =>
-      q.state.data && isFinal(q.state.data.status) ? false : IN_FLIGHT_POLL_MS,
+      q.state.data && isFinal(q.state.data.status) ? false : pollUnlessLive(IN_FLIGHT_POLL_MS),
   })
 
   const final = query.data !== undefined && isFinal(query.data.status)

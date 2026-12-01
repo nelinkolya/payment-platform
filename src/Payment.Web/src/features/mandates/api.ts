@@ -4,6 +4,7 @@ import { ApiError, apiRequest } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
 import { isUnknownOutcome } from '../payments/api'
+import { pollUnlessLive } from '../../live/liveStore'
 
 export type MandateStatus = 'Pending' | 'Active' | 'Failed' | 'Revoked'
 
@@ -72,7 +73,8 @@ export function useMandate(obligationId: number) {
       if (mandate?.status === 'Pending' && firstSeen.current?.id !== mandate.id) {
         firstSeen.current = { id: mandate.id, count: query.state.dataUpdateCount }
       }
-      return pendingPollInterval(mandate, query.state.dataUpdateCount, firstSeen.current)
+      const interval = pendingPollInterval(mandate, query.state.dataUpdateCount, firstSeen.current)
+      return interval === false ? false : pollUnlessLive(interval) // live updates make polling unnecessary
     },
   })
 }

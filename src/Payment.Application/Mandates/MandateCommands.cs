@@ -4,6 +4,7 @@ using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Mandates;
@@ -125,6 +126,7 @@ public sealed class MandateCommands(
             {
                 var message = OutboxMessage.ForMandate(OutboxMessage.RevokeMandate, mandate.Id, now, DueAt(now));
                 db.OutboxMessages.Add(message);
+                Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, now);
                 await db.SaveChangesAsync(cancellationToken);
                 outboxId = message.Id;
             }
@@ -210,6 +212,7 @@ public sealed class MandateCommands(
         db.Mandates.Add(mandate);
         var message = OutboxMessage.ForMandate(OutboxMessage.RegisterMandate, mandate.Id, now, DueAt(now));
         db.OutboxMessages.Add(message);
+        Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, now);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
