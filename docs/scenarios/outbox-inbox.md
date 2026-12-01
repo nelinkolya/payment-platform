@@ -80,7 +80,16 @@ Every consumed event gets 204, whether it was applied, a duplicate, or ignored: 
 >
 > For the incoming side, every provider event has a stable id that goes into an inbox table as a primary key in the same transaction that applies it, so a duplicate does nothing. On top of that, an explicit state machine makes every status change conditional, so a late "processing" after "succeeded" is refused. I tested both with integration tests and with a Playwright run where the real mock provider sends every event three times and in the wrong order.
 
-## Open issue
+## Resolved: the "rare" NullReferenceException when a test host stopped
 
-Under a full parallel test run (three test assemblies against the remote SQL Server), stopping a test host occasionally throws a `NullReferenceException` from `WebApplicationFactory.DisposeAsync`. It has happened 2 times in about 10 full runs, and never when the affected class runs alone. Since phase 4b the host runs `OutboxWorker`, the first background service in the API, which makes host shutdown the prime suspect. The test base now rethrows such failures with the complete exception chain instead of the bare NRE, so the next occurrence (locally or in CI) shows the source. The test is not retried and the failure is not suppressed.
+Under a full parallel test run, stopping a test host sometimes threw a `NullReferenceException` from `WebApplicationFactory.DisposeAsync`. It happened about 2 times in 10 runs, and never when a class ran alone. The suspect was `OutboxWorker`, the first background service, but it was innocent.
 
+The cause was in the test harness:
+
+- `WebApplicationFactory` records every client it creates in a plain `List<HttpClient>` and disposes them when the host stops.
+- Concurrency tests create a client per request from many threads at once, through `ClientFor` inside `Concurrently.RunAsync`.
+- Racing `Add`s lose entries and leave `null` holes in that list. Stopping the host then dereferences a hole.
+
+It got more frequent in phase 6, as more helpers created clients inside concurrent lambdas.
+
+`TestHostTests` reproduces it deterministically: 50 rounds of 64 clients created at once. Without the fix the factory records about 2,750 of 3,200 clients, and stopping it throws the NRE. The fix is `ApiTestBase.NewClient`, which creates every client under a lock.
