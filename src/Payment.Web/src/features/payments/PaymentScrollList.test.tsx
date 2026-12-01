@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as format from '../../format'
@@ -17,10 +18,7 @@ vi.mock('../../format', async (importOriginal) => {
 const VIEWPORT = { width: 800, height: 400 } // 10 rows of 40 px
 
 // jsdom has no layout: give the scroll viewport a size, as a browser would.
-const sizes = {
-  clientHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight'),
-  clientWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
-}
+const sizes = { clientHeight: VIEWPORT.height, clientWidth: VIEWPORT.width }
 beforeAll(() => {
   for (const [name, value] of [
     ['clientHeight', VIEWPORT.height],
@@ -35,8 +33,9 @@ beforeAll(() => {
   }
 })
 afterAll(() => {
-  for (const [name, descriptor] of Object.entries(sizes)) {
-    if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor)
+  // jsdom defines these on Element.prototype: remove our own definitions so the inherited ones apply again.
+  for (const name of Object.keys(sizes)) {
+    Reflect.deleteProperty(HTMLElement.prototype, name)
   }
 })
 
@@ -137,5 +136,55 @@ describe('PaymentScrollList (keyset + virtualization)', () => {
     expect(pagedRequests).toBe(0) // no OFFSET query, no COUNT over the whole table
     expect(screen.getByRole('button', { name: 'Scroll' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('location')).toHaveTextContent('view=scroll')
+  })
+
+  it('stops at a failed slice, keeps what is loaded and asks again only on Retry', async () => {
+    const cursors: (string | null)[] = []
+    let failSecond = true
+    server.use(
+      http.get('/api/payments/scroll', ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get('cursor')
+        cursors.push(cursor)
+        if (cursor === 'c1') {
+          return failSecond
+            ? HttpResponse.json({ title: 'Boom' }, { status: 500 })
+            : HttpResponse.json(slice(100, 100, null))
+        }
+        return HttpResponse.json(slice(0, 100, 'c1'))
+      }),
+    )
+    const user = userEvent.setup()
+    renderInApp(<PaymentScrollList filters={{ status: undefined, search: undefined }} />)
+    await screen.findByText('100 loaded, more as you scroll')
+
+    await scrollToEnd()
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 200)) // time enough for a loop to show itself
+    expect(cursors.filter((c) => c === 'c1')).toHaveLength(1) // no retry loop while the user stays at the end
+    expect(screen.getByText('Customer 99')).toBeInTheDocument() // loaded rows stay
+
+    failSecond = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('200 loaded, that is all')).toBeInTheDocument()
+  })
+
+  it('restarts from the first slice after a payment is created in the Scroll view', async () => {
+    const cursors = serveTwoSlices()
+    server.use(
+      http.post('/api/payments', () =>
+        HttpResponse.json(makePayment({ status: 'Processing' }), { status: 201 }),
+      ),
+    )
+    const user = userEvent.setup()
+    renderInApp(<PaymentsPage />, { url: '/payments?view=scroll' })
+    await waitFor(() => expect(cursors).toEqual([null]))
+
+    await user.click(screen.getByRole('button', { name: 'New payment' }))
+    await screen.findByRole('option', { name: /LN-1001/ })
+    await user.selectOptions(screen.getByLabelText('Obligation'), '1')
+    await user.type(screen.getByLabelText('Amount (USD)'), '10')
+    await user.click(screen.getByRole('button', { name: 'Create payment' }))
+
+    await waitFor(() => expect(cursors).toEqual([null, null])) // the new payment shows up at the top
   })
 })

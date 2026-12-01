@@ -44,10 +44,24 @@ public sealed class PaymentScrollTests(SqlServerFixture sqlServer) : ApiTestBase
             slices++;
         } while (cursor is not null && slices < 100);
 
+        // Every numbered page, in order (the class shares its database: other tests' payments are in both).
         using var client = ClientFor();
-        var paged = await client.GetFromJsonAsync<PagedResult<PaymentDetails>>("/api/payments?pageSize=100", Json, Ct);
-        Assert.Equal(paged!.Items.Select(p => p.Id), walked); // same order, nothing skipped, nothing twice
-        Assert.Equal(paged.TotalCount, walked.Count); // the class shares its database: other tests' payments too
+        var expected = new List<Guid>();
+        for (var page = 1; ; page++)
+        {
+            var paged = await client.GetFromJsonAsync<PagedResult<PaymentDetails>>(
+                $"/api/payments?pageSize=50&page={page}",
+                Json,
+                Ct
+            );
+            expected.AddRange(paged!.Items.Select(p => p.Id));
+            if (page * 50 >= paged.TotalCount)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(expected, walked); // same order, nothing skipped, nothing twice
         Assert.Equal(walked.Count, walked.Distinct().Count());
         Assert.Equal((walked.Count + 4) / 5, slices); // the last slice says there is no next one
     }
@@ -73,6 +87,22 @@ public sealed class PaymentScrollTests(SqlServerFixture sqlServer) : ApiTestBase
         var foreign = await globex.GetFromJsonAsync<CursorPage<PaymentDetails>>("/api/payments/scroll", Json, Ct);
         Assert.Empty(foreign!.Items);
         Assert.Null(foreign.NextCursor);
+    }
+
+    [Fact]
+    public async Task A_transaction_number_search_composes_with_the_cursor()
+    {
+        var payment = await CreatePaymentAsync(await CreateObligationAsync(1000m), 15m);
+
+        var found = await ScrollAsync($"search={payment.Id}");
+        Assert.Equal(payment.Id, Assert.Single(found.Items).Id);
+        Assert.Null(found.NextCursor);
+
+        // After that very payment there is nothing more for this search (the UNION is filtered by the cursor too).
+        var after = PaymentCursor.Encode(found.Items[0].CreatedAt, payment.Id);
+        Assert.Empty((await ScrollAsync($"search={payment.Id}&cursor={after}")).Items);
+        var byProvider = await ScrollAsync($"search={payment.ProviderPaymentId}&pageSize=1");
+        Assert.Equal(payment.Id, Assert.Single(byProvider.Items).Id);
     }
 
     [Theory]

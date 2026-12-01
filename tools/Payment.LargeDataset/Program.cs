@@ -36,10 +36,14 @@ switch (args[0])
         await using (var connection = new SqlConnection(master))
         {
             await connection.OpenAsync(cancel.Token);
+            // The name is a parameter for DB_ID and a quoted identifier for the DDL: whatever it contains, it
+            // cannot add statements (and so cannot get around the "…Large" guard).
+            var quoted = new SqlCommandBuilder().QuoteIdentifier(database);
             await using var drop = new SqlCommand(
-                $"IF DB_ID('{database}') IS NOT NULL BEGIN ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]; END",
+                $"IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {quoted}; END",
                 connection
             );
+            drop.Parameters.AddWithValue("@name", database);
             await drop.ExecuteNonQueryAsync(cancel.Token);
         }
 
@@ -126,16 +130,18 @@ internal static class Scenarios
             await using var at = new SqlCommand(
                 $"""
                 SELECT CreatedAt, Id FROM dbo.Payments
-                WHERE PartnerId = 1 {(status is null ? "" : $"AND Status = '{status}'")}
+                WHERE PartnerId = 1 AND (@status IS NULL OR Status = @status)
                 ORDER BY CreatedAt DESC, Id DESC OFFSET {offset - 1} ROWS FETCH NEXT 1 ROWS ONLY
                 """,
                 connection
             );
+            at.Parameters.AddWithValue("@status", (object?)status ?? DBNull.Value);
             await using var row = await at.ExecuteReaderAsync(ct);
             await row.ReadAsync(ct);
             return PaymentCursor.Encode(row.GetDateTimeOffset(0), row.GetGuid(1));
         }
 
+        // "After row N" = OFFSET N: the same depth as page N / 20 + 1.
         var cursor20k = await CursorAtAsync(20_000, null);
         var cursor500k = await CursorAtAsync(500_000, null);
         var cursorFailed40k = await CursorAtAsync(40_000, "Failed");
@@ -153,12 +159,12 @@ internal static class Scenarios
         return
         [
             List("Page 1, all (OFFSET 0)", new(null, 1, 20)),
-            List("Page 1 000, all (OFFSET 20 000)", new(null, 1_000, 20)),
-            List("Page 25 000, all (OFFSET 500 000)", new(null, 25_000, 20)),
+            List("Page 1 001, all (OFFSET 20 000)", new(null, 1_001, 20)),
+            List("Page 25 001, all (OFFSET 500 000)", new(null, 25_001, 20)),
             List("Page 1, status Failed", new(Payment.Domain.Payments.PaymentStatus.Failed, 1, 20)),
             List(
-                "Page 2 000, status Failed (OFFSET 40 000)",
-                new(Payment.Domain.Payments.PaymentStatus.Failed, 2_000, 20)
+                "Page 2 001, status Failed (OFFSET 40 000)",
+                new(Payment.Domain.Payments.PaymentStatus.Failed, 2_001, 20)
             ),
             List("Search name \"lopez\", page 1", new(null, 1, 20, "lopez")),
             List("Search name \"zzz\" (no match)", new(null, 1, 20, "zzz")),
@@ -172,6 +178,11 @@ internal static class Scenarios
                 new(Payment.Domain.Payments.PaymentStatus.Failed, null, cursorFailed40k, 20)
             ),
             Scroll("Keyset: search \"lopez\", first slice", new(null, "lopez", null, 20)),
+            // A rare term with matches (a few customers), and a broad one (most customers): the two plans.
+            List("Search name \"mary hill\" (few customers), page 1", new(null, 1, 20, "mary hill")),
+            Scroll("Keyset: search \"mary hill\", first slice", new(null, "mary hill", null, 20)),
+            List("Search name \"a\" (most customers), page 1", new(null, 1, 20, "a")),
+            Scroll("Keyset: search \"a\", first slice", new(null, "a", null, 20)),
             new("Stats (GROUP BY)", async (sp, token) =>
             {
                 await sp.GetRequiredService<PaymentQueries>().GetStatsAsync(token);

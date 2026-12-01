@@ -8,7 +8,7 @@ namespace Payment.IntegrationTests.Payments;
 
 /// <summary>GET /api/payments?search=: a customer name fragment, or a transaction number (phase 5a).</summary>
 [Collection(SqlServerTestGroup.Name)]
-public sealed class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlServer)
+public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlServer)
 {
     private const int MariaLopez = 2;
     private const int DavidKim = 3;
@@ -89,4 +89,15 @@ public sealed class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase
             + (status is null ? "" : $"&status={status}");
         return (await client.GetFromJsonAsync<PagedResult<PaymentDetails>>(url, Json, Ct))!;
     }
+}
+
+/// <summary>
+/// The same search behaviour through the other query shape: with the threshold at 0 every name search counts as
+/// "common" and walks the payments with the customer subquery inside SQL (docs/scenarios/large-lists.md).
+/// </summary>
+[Collection(SqlServerTestGroup.Name)]
+public sealed class PaymentSearchCommonTermTests(SqlServerFixture sqlServer) : PaymentSearchTests(sqlServer)
+{
+    protected override IReadOnlyDictionary<string, string?> Settings =>
+        new Dictionary<string, string?> { ["Search:SelectiveCustomers"] = "0" };
 }

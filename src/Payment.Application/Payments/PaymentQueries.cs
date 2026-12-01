@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Domain.Payments;
@@ -53,7 +54,23 @@ public sealed record PaymentStats(
 );
 
 /// <summary>Read side of payments, always scoped to the calling partner.</summary>
-public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity identity, IPaymentStatistics statistics)
+public sealed class SearchOptions
+{
+    public const string SectionName = "Search";
+
+    /// <summary>
+    /// Up to this many matching customers a name search starts from the customers; above it, from the payments
+    /// (measured on 1M payments: "mary hill" vs "a", docs/scenarios/large-lists.md).
+    /// </summary>
+    public int SelectiveCustomers { get; set; } = 1_000;
+}
+
+public sealed class PaymentQueries(
+    IApplicationDbContext db,
+    ICurrentIdentity identity,
+    IPaymentStatistics statistics,
+    IOptions<SearchOptions> searchOptions
+)
 {
     public async Task<PagedResult<PaymentDetails>> ListAsync(
         ListPaymentsQuery query,
@@ -206,17 +223,32 @@ public sealed class PaymentQueries(IApplicationDbContext db, ICurrentIdentity id
 
         var pattern = "%" + EscapeLike(term) + "%";
         var partnerId = identity.PartnerId;
-        var customerIds = await db
-            .Customers.Where(c => c.PartnerId == partnerId && EF.Functions.Like(c.FullName, pattern, @"\"))
-            .Select(c => c.Id)
-            .ToListAsync(cancellationToken);
+        var matching = db.Customers.Where(c =>
+            c.PartnerId == partnerId && EF.Functions.Like(c.FullName, pattern, @"\")
+        );
+
+        // Which plan is cheap depends on how many customers match, and SQL Server cannot know that from a
+        // LIKE '%…%' estimate (docs/scenarios/large-lists.md). So ask first: a scan of the small customers table,
+        // bounded by the threshold.
+        var selective = searchOptions.Value.SelectiveCustomers;
+        var customerIds = await matching.Select(c => c.Id).Take(selective + 1).ToListAsync(cancellationToken);
         if (customerIds.Count == 0)
         {
-            return payments.Where(_ => false);
+            return payments.Where(_ => false); // nobody matches: no payment query at all
         }
 
+        if (customerIds.Count <= selective)
+        {
+            // A rare term: start from these customers' obligations, then their payments (index on ObligationId).
+            return payments.Where(p =>
+                db.Obligations.Any(o => o.Id == p.ObligationId && customerIds.Contains(o.CustomerId))
+            );
+        }
+
+        // A common term: most payments match, so walking the payments in list order and checking each one
+        // stops after a page; the same subquery inside SQL lets the optimizer do exactly that.
         return payments.Where(p =>
-            db.Obligations.Any(o => o.Id == p.ObligationId && customerIds.Contains(o.CustomerId))
+            db.Obligations.Any(o => o.Id == p.ObligationId && matching.Any(c => c.Id == o.CustomerId))
         );
     }
 

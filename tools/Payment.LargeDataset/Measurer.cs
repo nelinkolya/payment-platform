@@ -90,6 +90,8 @@ internal sealed class Measurer(string connectionString, int partnerId)
     }
 
     /// <summary>
+    /// Scenarios run one at a time with one connection in use at a time: the counter keeps a single "opened at"
+    /// value, so it is not meant for concurrent work.
     /// Adds up the logical reads of each EF connection use: the session's counter in sys.dm_exec_sessions, read
     /// when EF opens the connection and again before it closes it. (SET STATISTICS IO messages would be simpler,
     /// but SqlClient drops the ones that trail a result set read through an async data reader, which is how EF

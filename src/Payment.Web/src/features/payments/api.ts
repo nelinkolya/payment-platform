@@ -139,7 +139,18 @@ export function usePaymentScroll(filters: ScrollFilters) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: partner !== undefined,
+    // Refocusing the tab would refetch every loaded slice, one after another (50 requests after 5 000 rows).
+    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 6).
+    refetchOnWindowFocus: false,
   })
+}
+
+/**
+ * After our own change (a new payment, a refund, a payment that became final) the scrolled list restarts from
+ * its first slice: one request, instead of refetching every slice loaded so far.
+ */
+function resetScrolls(queryClient: ReturnType<typeof useQueryClient>, partner: string) {
+  return queryClient.resetQueries({ queryKey: paymentKeys.scrolls(partner) })
 }
 
 /** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 6). */
@@ -237,6 +248,7 @@ export function useCreatePayment() {
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
+        resetScrolls(queryClient, partner),
       ])
     },
   })
@@ -268,6 +280,7 @@ export function useRequestRefund() {
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.detail(partner, refund.paymentId) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
+        resetScrolls(queryClient, partner),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
       ])
     },
@@ -319,6 +332,7 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
     if (!final || !partner) return
     void queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) })
     void queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) })
+    void resetScrolls(queryClient, partner)
     onFinal()
   }, [final, partner, queryClient, onFinal])
 }
