@@ -12,8 +12,8 @@ using Payment.Infrastructure.Persistence;
 namespace Payment.Infrastructure.Persistence.Migrations;
 
 [DbContext(typeof(PaymentsDbContext))]
-[Migration("20261201154203_LedgerEntries")]
-partial class _20261201154203_LedgerEntries
+[Migration("20261201155143_LedgerEntries")]
+partial class _20261201155143_LedgerEntries
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -308,6 +308,8 @@ partial class _20261201154203_LedgerEntries
                 b.HasKey("Id");
 
                 b.HasIndex("ObligationId");
+
+                b.HasIndex("PartnerId");
 
                 b.HasIndex("PaymentId", "Type")
                     .IsUnique()
@@ -612,6 +614,12 @@ partial class _20261201154203_LedgerEntries
                 b.HasOne("Payment.Domain.Obligations.Obligation", null)
                     .WithMany()
                     .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
 

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
+using Payment.Domain.Partners;
 using Payment.Domain.Payments;
 
 namespace Payment.Infrastructure.Persistence.Configurations;
@@ -27,6 +28,8 @@ internal sealed class LedgerEntryConfiguration : IEntityTypeConfiguration<Ledger
         });
         builder.Property(e => e.Currency).HasMaxLength(3).IsFixedLength().IsUnicode(false).IsRequired();
 
+        // Never cascading: SQL Server refuses INSTEAD OF UPDATE/DELETE triggers on a table with cascading FKs.
+        builder.HasOne<Partner>().WithMany().HasForeignKey(e => e.PartnerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<CustomerPayment>().WithMany().HasForeignKey(e => e.PaymentId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Obligation>().WithMany().HasForeignKey(e => e.ObligationId).OnDelete(DeleteBehavior.Restrict);
 

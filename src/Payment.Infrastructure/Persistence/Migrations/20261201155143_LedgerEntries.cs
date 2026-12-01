@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Payment.Infrastructure.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201154203_LedgerEntries : Migration
+public partial class _20261201155143_LedgerEntries : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -36,6 +36,12 @@ public partial class _20261201154203_LedgerEntries : Migration
                     principalColumn: "Id",
                     onDelete: ReferentialAction.Restrict);
                 table.ForeignKey(
+                    name: "FK_LedgerEntries_Partners_PartnerId",
+                    column: x => x.PartnerId,
+                    principalTable: "Partners",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Restrict);
+                table.ForeignKey(
                     name: "FK_LedgerEntries_Payments_PaymentId",
                     column: x => x.PaymentId,
                     principalTable: "Payments",
@@ -49,13 +55,30 @@ public partial class _20261201154203_LedgerEntries : Migration
             column: "ObligationId");
 
         migrationBuilder.CreateIndex(
+            name: "IX_LedgerEntries_PartnerId",
+            table: "LedgerEntries",
+            column: "PartnerId");
+
+        migrationBuilder.CreateIndex(
             name: "UX_LedgerEntries_Payment_Type",
             table: "LedgerEntries",
             columns: new[] { "PaymentId", "Type" },
             unique: true);
 
-        // ADR 0008: entries are immutable. Not even a manual UPDATE/DELETE gets through; a correction is a new,
-        // compensating entry. (Dropping the table in Down still works: triggers do not fire on DROP.)
+        // Payments that succeeded before the ledger existed: one settlement each, at the time the payment
+        // became final, so Outstanding = Principal - sum(PaymentSettled) holds for existing data too.
+        migrationBuilder.Sql(
+            """
+            INSERT INTO dbo.LedgerEntries (PartnerId, ObligationId, PaymentId, Type, Amount, Currency, CreatedAt)
+            SELECT PartnerId, ObligationId, Id, N'PaymentSettled', Amount, Currency, UpdatedAt
+            FROM dbo.Payments
+            WHERE Status = N'Succeeded';
+            """
+        );
+
+        // ADR 0008: UPDATE and DELETE of an entry are refused by the database itself; a correction is a new,
+        // compensating entry. TRUNCATE, DISABLE TRIGGER and DDL bypass a trigger: those are kept from the
+        // application by permissions, not by this. (Down drops the table, and the trigger with it.)
         migrationBuilder.Sql(
             """
             CREATE TRIGGER dbo.TR_LedgerEntries_Immutable ON dbo.LedgerEntries

@@ -27,18 +27,26 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         new Dictionary<string, string?> { ["Outbox:PollInterval"] = "01:00:00" };
 
     [Theory]
-    [InlineData("webhook redelivered")]
-    [InlineData("reconciliation")]
-    public async Task Charged_then_crashed_while_saving_the_success_recovers_to_one_settlement(string recovery)
+    [InlineData("ledger insert", "webhook redelivered")]
+    [InlineData("ledger insert", "reconciliation")]
+    [InlineData("commit", "webhook redelivered")]
+    [InlineData("commit", "reconciliation")]
+    public async Task Charged_then_crashed_while_saving_the_success_recovers_to_one_settlement(
+        string crashPoint,
+        string recovery
+    )
     {
         var obligationId = await CreateObligationAsync(1000m);
         var payment = (await CreatePaymentAsync(obligationId, 300m)).Id; // accepted: Processing
         Provider.SetCharge(payment, ProviderChargeState.Succeeded); // the provider has taken the money
 
-        // The success webhook arrives; the service dies writing it (the ledger insert, last before commit).
-        var crash = Factory.Commands.CrashBefore(c =>
-            c.CommandText.Contains("[LedgerEntries]", StringComparison.Ordinal)
-        );
+        // The success webhook arrives; the service dies while saving it: on the ledger insert, or at the very
+        // commit, after every write of the transaction has run. A write committed on its own (a ledger entry
+        // saved in a separate transaction, in either order) would survive the commit crash and fail this test.
+        var crash =
+            crashPoint == "commit"
+                ? Factory.Commands.CrashAtCommit()
+                : Factory.Commands.CrashBefore(c => c.CommandText.Contains("[LedgerEntries]", StringComparison.Ordinal));
         using (var lost = await SendWebhookAsync(payment, "succeeded"))
         {
             Assert.True(crash.Happened.Task.IsCompleted);
@@ -78,18 +86,30 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         Provider.AcceptAll();
         var messageId = await OutboxMessageOfAsync(payment);
 
-        // The retry is accepted (the provider will charge), and the service dies before saving "Processing".
+        var attemptsBefore = (await MessageStateAsync(messageId)).Attempts;
+
+        // The retry is accepted (the provider will charge), and the process dies before saving "Processing".
+        // Dead means dead: its error handler cannot schedule a retry or release the claim either.
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
             var crash = Factory.Commands.CrashBefore(
                 c => c.CommandText.Contains("UPDATE [p]", StringComparison.Ordinal),
                 scope.ServiceProvider.GetRequiredService<PaymentsDbContext>()
             );
-            await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
+            await Assert.ThrowsAsync<SimulatedCrashException>(() =>
+                scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct)
+            );
             Assert.True(crash.Happened.Task.IsCompleted);
         }
 
+        // Left exactly as a crash leaves it: still claimed under the dead process's lease, attempt not counted.
+        var afterCrash = await MessageStateAsync(messageId);
+        Assert.NotNull(afterCrash.ClaimToken);
+        Assert.NotNull(afterCrash.LockedUntil);
+        Assert.Null(afterCrash.ProcessedAt);
+        Assert.Equal(attemptsBefore, afterCrash.Attempts);
         Assert.Equal(PaymentStatus.Unknown, await StatusOfAsync(payment));
+        Assert.Equal(2, Provider.Submissions.Count(s => s.PaymentId == payment)); // the retry did reach it
 
         // The provider's success webhook settles it…
         using (var success = await SendWebhookAsync(payment, "succeeded"))
@@ -97,7 +117,18 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
             Assert.Equal(HttpStatusCode.NoContent, success.StatusCode);
         }
 
-        // …and the outbox message still open after the crash closes without a second submission.
+        // …the dead process's lease runs out (moved into the past here instead of waiting)…
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PaymentsDbContext>()
+                .Database.ExecuteSqlAsync(
+                    $"UPDATE dbo.OutboxMessages SET LockedUntil = DATEADD(SECOND, -1, SYSUTCDATETIME()) WHERE Id = {messageId}",
+                    Ct
+                );
+        }
+
+        // …and another dispatcher takes the message over and closes it without a second submission.
         await using (var scope = Factory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<PaymentSubmission>().DispatchAsync(messageId, Ct);
@@ -128,6 +159,26 @@ public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase
         Assert.Equal(reserved, balance.Reserved);
         Assert.Equal(ledgerEntries, balance.LedgerSettledCount);
         Assert.Equal(Money.FromDecimal(outstanding), (await ReadObligationAsync(obligationId)).OutstandingAmount);
+    }
+
+    private async Task<(Guid? ClaimToken, DateTimeOffset? LockedUntil, DateTimeOffset? ProcessedAt, int Attempts)> MessageStateAsync(
+        long messageId
+    )
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var m = await db
+            .OutboxMessages.AsNoTracking()
+            .Where(m => m.Id == messageId)
+            .Select(m => new
+            {
+                m.ClaimToken,
+                m.LockedUntil,
+                m.ProcessedAt,
+                m.Attempts,
+            })
+            .SingleAsync(Ct);
+        return (m.ClaimToken, m.LockedUntil, m.ProcessedAt, m.Attempts);
     }
 
     private async Task<long> OutboxMessageOfAsync(Guid paymentId)

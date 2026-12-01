@@ -13,7 +13,7 @@ The scenario the plan asks for: **the provider charged the customer, and the ser
 ## The design
 
 - **`LedgerEntry`** is an append-only row: obligation, payment, type, a positive amount, currency, time. Today there is one type, `PaymentSettled`; refunds add a compensating type in phase 4e.
-- **The domain creates it together with the balance change.** `CustomerPayment.Complete` settles the obligation and returns the ledger entry for it in the same result, so a success without a record is impossible to write.
+- **The domain creates it together with the balance change.** `CustomerPayment.Complete` settles the obligation and returns the ledger entry for it in the same result. The obligation's balance methods are `internal` to the domain, so application code cannot move the debt any other way.
 - **One place finalises payments: `PaymentCompletion`.** It takes the obligation lock, re-reads the payment under it, applies the domain and saves the status, balance and ledger entry in **one `SaveChanges`, one transaction**. When the caller already has a transaction (the inbox handler), the entry joins it together with the inbox row. This is why phase 4c put the "not found" path through `PaymentCompletion` too: every path gets the ledger for free.
 
 ### Exactly once, in three layers
@@ -26,9 +26,15 @@ The scenario the plan asks for: **the provider charged the customer, and the ser
 
 ### Immutable in the database, not only in code
 
-An `INSTEAD OF UPDATE, DELETE` trigger throws error 51000 for any change, including a manual SQL statement. A mistake is corrected with a new, compensating entry, never an edit. A `CHECK` keeps amounts positive.
+An `INSTEAD OF UPDATE, DELETE` trigger throws error 51000 for any `UPDATE` or `DELETE`, from the code or typed by hand. A mistake is corrected with a new, compensating entry, never an edit. A `CHECK` keeps amounts positive.
 
-One EF Core detail: SQL Server refuses `INSERT … OUTPUT` without `INTO` on a table that has triggers. Declaring the trigger in the model (`HasTrigger`) makes EF switch to `OUTPUT INTO` a table variable.
+A trigger has limits worth knowing. `TRUNCATE`, `DISABLE TRIGGER` and DDL bypass it, and those are stopped by permissions: the application's login should not have `ALTER` on the table. This learning project runs as `sa`, so that part is documented, not enforced.
+
+One EF Core detail: SQL Server refuses a bare `INSERT … OUTPUT` on a table that has triggers. Declaring the trigger in the model (`HasTrigger`) makes EF read the new id with `scope_identity()` (or `OUTPUT INTO` for batches) instead. And every foreign key from the ledger must stay non-cascading: SQL Server refuses `INSTEAD OF` triggers on a table with cascading keys.
+
+### Existing data
+
+The migration that creates the table first backfills one `PaymentSettled` per payment that had already succeeded, then creates the trigger. Without that, a database that went through phases 1–4c would break the invariant on day one, and nothing would ever repair it: those payments are final. `LedgerMigrationTests` migrates to phase 4c, settles payments, migrates to the end and checks the invariant.
 
 ### The invariant
 
@@ -36,15 +42,21 @@ One EF Core detail: SQL Server refuses `INSERT … OUTPUT` without `INTO` on a t
 
 ## The crash scenario
 
-How do you test "the service died before saving the result" without killing a process? A test interceptor (`CommandGate.CrashBefore`) makes the chosen SQL command throw instead of running. The open transaction rolls back, exactly what SQL Server does when the connection of a killed process drops. Killing the real process is phase 8.
+How do you test "the service died before saving the result" without killing a process? A test interceptor, `CommandGate`, does it:
+- `CrashBefore` makes the chosen SQL command throw instead of running;
+- `CrashAtCommit` makes the commit itself throw, after every write of the transaction has run.
+
+The open transaction rolls back, which is exactly what SQL Server does when the connection of a killed process drops. When a crash is tied to one `DbContext`, that context stays dead: every later command on it throws too. So the "dead process" cannot run its error handler's writes, such as scheduling a retry or releasing its claim. Killing the real process is phase 8.
 
 `tests/IntegrationTests/Payments/CrashRecoveryTests.cs`:
 
 | Scenario | After the crash | After recovery |
 |---|---|---|
-| Payment charged by the provider; the success webhook crashes on the ledger insert (the last command before commit). Recovery: the provider redelivers the webhook | 500 to the provider. Still `Processing`; outstanding 1000, reserved 300; no ledger entry; **no inbox row** (it rolled back too, so the redelivery is not mistaken for a duplicate) | `Succeeded`; outstanding 700; one ledger entry; one inbox row; one submission at the provider |
-| Same crash. Recovery: reconciliation asks the provider | same | same, and the provider's own late webhook is a duplicate |
-| An outbox retry is accepted by the provider, and the service crashes before saving `Processing`. The success webhook arrives, then the outbox message is dispatched again | `Unknown`, message still open | `Succeeded`, one ledger entry; the open message closes **without a second submission** (the dispatcher sees a final payment) |
+| Payment charged by the provider; the success webhook crashes on the ledger insert, or at the commit. Recovery: the provider redelivers the webhook | 500 to the provider. Still `Processing`; outstanding 1000, reserved 300; no ledger entry; **no inbox row** (it rolled back too, so the redelivery is not mistaken for a duplicate) | `Succeeded`; outstanding 700; one ledger entry; one inbox row; one submission at the provider |
+| Same crashes. Recovery: reconciliation asks the provider | same | same, and the provider's own late webhook is a duplicate |
+| An outbox retry is accepted by the provider, and the process dies before saving `Processing`. The success webhook arrives; the dead process's lease runs out; another dispatcher takes the message | `Unknown`; message **still claimed** under the dead lease, attempt not counted | `Succeeded`, one ledger entry; the message closes **without a second submission** (the dispatcher sees a final payment) |
+
+The commit crash also guards the design itself: if the ledger entry were ever saved in a transaction of its own, before or after the balance, it would survive the crash and the test would fail.
 
 `tests/IntegrationTests/Payments/LedgerTests.cs`:
 
