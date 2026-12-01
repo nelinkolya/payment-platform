@@ -306,24 +306,13 @@ Timeout не означає Failed: провайдер міг провести �
 
 Вимірювати час SQL-запитів, execution plans, обсяг відповідей, DOM elements, рендери та responsiveness (React DevTools Profiler, Chrome Performance). Keyset pagination — зі стабільним сортуванням і унікальним tie-breaker. Результати «до / після» — у `docs/scenarios/`.
 
-### Фаза 6. Optimistic concurrency та SignalR
+### Фаза 6. Mandates та Scheduled Payments
 
-Відкрити застосунок у двох браузерах під різними операторами.
-
-- [ ] Два оператори одночасно редагують графік.
-- [ ] Один скасовує платіж, інший підтверджує його.
-- [ ] Webhook змінює статус під час редагування.
-- [ ] SignalR від'єднується під час обробки.
-- [ ] Після reconnect клієнт отримує актуальний стан через refetch.
-
-Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
-
-- [ ] Playwright-тест із двома browser contexts.
-
-### Фаза 7. Mandates та Scheduled Payments
+Йде перед optimistic concurrency, бо дає ресурси, які оператори справді редагують: графік платежів і заплановані списання. Редагування у фазі 6 навмисно наївне (останній запис перемагає); втрачене редагування відтворює й виправляє фаза 7.
 
 - [ ] Mock provider: `POST /mandates`, `POST /mandates/{id}/revoke`.
 - [ ] Створення та відкликання mandate у застосунку.
+- [ ] Графік платежів (`PaymentSchedule`): розподіл суми за spec §2, редагування дат і сум, скасування запланованого списання — наївно, без `rowversion`.
 - [ ] Планування платежів з урахуванням вихідних та свят.
 - [ ] Partial payments, early repayment, faster payments (окремий маршрут у симуляції).
 - [ ] Перерахунок графіка після дострокового платежу.
@@ -332,6 +321,20 @@ Timeout не означає Failed: провайдер міг провести �
 - [ ] Стабільний ключ для кожного запланованого списання.
 
 Використовувати `TimeProvider` і контрольований календар для тестування. Timezone — America/New_York, календар — свята Federal Reserve (spec §6); лишилось визначити правило перенесення платежу на робочий день.
+
+### Фаза 7. Optimistic concurrency та SignalR
+
+Відкрити застосунок у двох браузерах під різними операторами.
+
+- [ ] Два оператори одночасно редагують графік.
+- [ ] Один скасовує заплановане списання, інший підтверджує його (або його запускає Hangfire job).
+- [ ] Webhook змінює статус під час редагування.
+- [ ] SignalR від'єднується під час обробки.
+- [ ] Після reconnect клієнт отримує актуальний стан через refetch.
+
+Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
+
+- [ ] Playwright-тест із двома browser contexts.
 
 ### Фаза 8. Extended pipeline та завершення
 
@@ -375,8 +378,8 @@ Timeout не означає Failed: провайдер міг провести �
 | Idempotency contract | 3 | Критичний |
 | Concurrency fix | 2 | Високий |
 | Idempotency | 3 | Високий |
-| Payment flow | 4, 7 | Середній |
-| Conflict and live updates | 6 | Середній |
+| Payment flow | 4, 6 | Середній |
+| Conflict and live updates | 7 | Середній |
 | AI workflow | Наскрізно | Середній |
 
 Розподіл навчального часу: React та frontend architecture — 40%; concurrency та idempotency — 25%; testing та CI — 20%; payment flows та інфраструктура — 15%.
@@ -387,4 +390,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 6: optimistic concurrency (`If-Match` / 412, rowversion) і SignalR для живих оновлень замість опитування (у тому числі довгого списку «Scroll»), reconnect із refetch, Playwright із двома browser contexts. Фаза 5 завершена (5a, 5b; [ADR 0011](adr/0011-cancellation.md), [ADR 0012](adr/0012-large-lists.md)).
+Фаза 6: mandates і графік платежів (заплановані списання, робочі дні, перерахунок після дострокового платежу). Фази 6 і 7 переставлено: optimistic concurrency і SignalR (тепер фаза 7) потребують ресурсу, який оператори редагують, а графік з'являється саме у фазі 6. Фаза 5 завершена (5a, 5b; [ADR 0011](adr/0011-cancellation.md), [ADR 0012](adr/0012-large-lists.md)).

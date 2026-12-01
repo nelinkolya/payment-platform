@@ -15,7 +15,7 @@
 | Обраний партнер і оператор | Zustand + `localStorage` | `identity/identityStore.ts` | Глобальний client state; потрібен поза React (fetch-обгортка додає заголовки) і має пережити перезавантаження |
 | Текст у полі пошуку (поки користувач друкує) | `useState` у `SearchBox` | `SearchBox.tsx` | Локальний стан вводу. У URL потрапляє лише після паузи 300 мс (debounce), інакше кожне натискання давало б запит і запис в історії |
 | Режим списку: сторінки чи «Scroll» (`?view=scroll`) | URL search params | `usePaymentFilters.ts` | Посилання відкриває той самий режим. Неактивний режим не завантажується |
-| Довгий список (зрізи за курсором) | TanStack Query `useInfiniteQuery` (`paymentKeys.scroll`) | `usePaymentScroll`, `PaymentScrollList.tsx` | Server state; курсор — `pageParam`, а не стан компонента. Не опитується (фаза 6) |
+| Довгий список (зрізи за курсором) | TanStack Query `useInfiniteQuery` (`paymentKeys.scroll`) | `usePaymentScroll`, `PaymentScrollList.tsx` | Server state; курсор — `pageParam`, а не стан компонента. Не опитується (фаза 7) |
 | Позиція прокрутки й видиме вікно рядків | TanStack Virtual (DOM-елемент) | `PaymentScrollList.tsx` | Чистий UI-стан віртуалізатора; у React state не копіюється |
 | Застосований пошук (`?q=`) | URL search params | `usePaymentFilters.ts` | Як і фільтр: посилання, reload, back/forward. Поле синхронізується з URL, коли той змінюється ззовні |
 | Статистика Collected / Pending / Failed | TanStack Query (`paymentKeys.stats`), опитування, поки щось у дорозі | `usePaymentStats`, `StatsRow.tsx` | Server state, рахує база (`GROUP BY`); інвалідується після створення платежу, refund-у і фіналу платежу |
@@ -53,7 +53,7 @@ obligationKeys.active(partner)      // ['obligations', 'acme', 'active']
 | `refetchOnWindowFocus` | там само | Повернувся у вкладку — бачиш свіжі дані |
 | `refetchInterval` 10 с (`STATS_POLL_MS`), поки Pending > 0 або є refund у дорозі | `usePaymentStats` | Рідше, ніж список: агрегат читає індекс по всіх платежах партнера, а `Unknown` може висіти до reconciliation |
 | Довгий список: не опитується і не перезапитується при фокусі вкладки | `usePaymentScroll` | Перезапит infinite query повторює всі завантажені зрізи. Після власних змін — `resetQueries` (з першого зрізу) |
-| `refetchInterval` 2 с, поки на сторінці є незавершені платежі | `usePayments` | Статус змінюється після webhook-а без перезавантаження. У фазі 6 це замінить SignalR |
+| `refetchInterval` 2 с, поки на сторінці є незавершені платежі | `usePayments` | Статус змінюється після webhook-а без перезавантаження. У фазі 7 це замінить SignalR |
 | Відстеження нового платежу до фіналу | `usePaymentUntilFinal` | Список опитується лише тоді, коли в ньому є «живі» рядки. Платіж, прихований фільтром, інакше ніколи б не оновився |
 
 ## Invalidation після мутації

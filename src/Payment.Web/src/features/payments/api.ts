@@ -123,7 +123,7 @@ export const SCROLL_SLICE_SIZE = 100
 /**
  * Keyset pagination as an infinite query: each slice asks for "the next 100 after this cursor", which costs the
  * same at row 500 000 as at row 0 (docs/scenarios/large-lists.md). Not polled: refetching an infinite query
- * refetches every loaded slice; live updates of long lists come with SignalR (phase 6).
+ * refetches every loaded slice; live updates of long lists come with SignalR (phase 7).
  */
 export function usePaymentScroll(filters: ScrollFilters) {
   const partner = useIdentityStore((s) => s.identity?.partner)
@@ -140,7 +140,7 @@ export function usePaymentScroll(filters: ScrollFilters) {
     getNextPageParam: (last) => last.nextCursor,
     enabled: partner !== undefined,
     // Refocusing the tab would refetch every loaded slice, one after another (50 requests after 5 000 rows).
-    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 6).
+    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 7).
     refetchOnWindowFocus: false,
   })
 }
@@ -153,7 +153,7 @@ function resetScrolls(queryClient: ReturnType<typeof useQueryClient>, partner: s
   return queryClient.resetQueries({ queryKey: paymentKeys.scrolls(partner) })
 }
 
-/** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 6). */
+/** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 7). */
 export const IN_FLIGHT_POLL_MS = 2000
 
 export function usePayments(filters: PaymentFilters, enabled = true) {
