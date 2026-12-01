@@ -4,6 +4,8 @@
 
 Дослідження й рішення: [docs/scenarios/idempotency.md](../scenarios/idempotency.md).
 
+Той самий контракт діє для `POST /api/payments/{id}/refund` (фаза 4e, [ADR 0009](../adr/0009-refunds.md)). Там операція `refund-payment`, відбиток — id платежу, а результат — refund (201 `Location: /api/refunds/{id}`). Другий refund того самого платежу під **іншим** ключем, поки перший не `Failed`, отримує 409 `refund_already_requested`. Цю відмову, як і будь-яку іншу, ключ не витрачає.
+
 ## Ключ
 
 ```http

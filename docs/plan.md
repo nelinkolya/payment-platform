@@ -244,7 +244,7 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] Повторні та out-of-order webhooks.
 - [x] Асинхронне підтвердження платежу.
 - [x] Idempotency key та пошук платежу за стабільним ідентифікатором.
-- [ ] `POST /payments/{id}/refund` (4e).
+- [x] `POST /payments/{id}/refund` (4e): лише повний refund успішного платежу, один на платіж, ідемпотентний за ключем, webhook `refund.succeeded`.
 - [x] `PUT /simulation/settings` + UI для керування симуляціями.
 
 Застосунок:
@@ -255,12 +255,12 @@ Timeout не означає Failed: провайдер міг провести �
 - [x] Transactional Outbox та Inbox для webhooks.
 - [x] Reconciliation job (Hangfire).
 - [x] Duplicate та out-of-order events; допустимі переходи статусів.
-- [ ] Correlation ID між API, Hangfire та provider (OpenTelemetry) (4e).
-- [x] Immutable ledger ([ADR 0008](adr/0008-immutable-ledger.md)); компенсаційні записи refund-а — 4e.
+- [x] Correlation ID між API, Hangfire та provider (OpenTelemetry): W3C trace id, збережений з outbox-повідомленням і в провайдері ([ADR 0010](adr/0010-trace-correlation.md)).
+- [x] Immutable ledger ([ADR 0008](adr/0008-immutable-ledger.md)) і компенсаційні записи refund-а ([ADR 0009](adr/0009-refunds.md)).
 - [x] Ідемпотентна фіналізація платежу і ledger entries: inbox, машина станів, унікальний індекс `(PaymentId, Type)`.
 - [x] Тести duplicate webhook та provider timeout — у PR pipeline. (Provider timeout — `tests/ProviderTests`, 4a; duplicate / out-of-order — `ProviderEventTests`, `ConcurrentPaymentTests`, Playwright, 4b.)
 
-Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks ([ADR 0006](adr/0006-outbox-inbox.md), [scenarios/outbox-inbox.md](scenarios/outbox-inbox.md)); **4c** — reconciliation і чистка (Hangfire; [ADR 0007](adr/0007-reconciliation.md), [scenarios/reconciliation.md](scenarios/reconciliation.md)); **4d** — immutable ledger, ідемпотентна фіналізація, crash-сценарій ([ADR 0008](adr/0008-immutable-ledger.md), [scenarios/ledger.md](scenarios/ledger.md)); **4e** — refund (провайдер, API, компенсаційний запис) і correlation ID наскрізь.
+Фаза 4 розбита на PR: **4a** — симуляції збоїв, idempotency провайдера, retry / circuit breaker ([ADR 0005](adr/0005-provider-resilience.md), [scenarios/provider-failures.md](scenarios/provider-failures.md)); **4b** — Outbox / Inbox, duplicate та out-of-order webhooks ([ADR 0006](adr/0006-outbox-inbox.md), [scenarios/outbox-inbox.md](scenarios/outbox-inbox.md)); **4c** — reconciliation і чистка (Hangfire; [ADR 0007](adr/0007-reconciliation.md), [scenarios/reconciliation.md](scenarios/reconciliation.md)); **4d** — immutable ledger, ідемпотентна фіналізація, crash-сценарій ([ADR 0008](adr/0008-immutable-ledger.md), [scenarios/ledger.md](scenarios/ledger.md)); **4e** — refund (провайдер, API, outbox / inbox / reconciliation, компенсаційний запис, UI) і correlation ID наскрізь ([ADR 0009](adr/0009-refunds.md), [ADR 0010](adr/0010-trace-correlation.md), [scenarios/refunds.md](scenarios/refunds.md)). Частковий refund — поза фазою 4.
 
 Ключовий сценарій: провайдер списав гроші, але сервіс упав до збереження результату. Після відновлення — одне фактичне списання і один фінансовий запис. Закріплено тестом у 4d (`CrashRecoveryTests`).
 
@@ -386,4 +386,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 4e: повний refund успішного платежу (один на платіж): `POST /payments/{id}/refund` у mock provider з ідемпотентністю та webhook-ом `payment.refunded`, refund у застосунку через Idempotency-Key і outbox, компенсаційний ledger-запис `RefundCompensation` (`Outstanding += a`, `PaidOff → Active`), endpoint для читання ledger-а; correlation ID наскрізь (API → outbox → Hangfire → provider → webhook, OpenTelemetry).
+Фаза 5: React Dashboard — state ownership, debounce і cancellation (`AbortSignal` → `CancellationToken` → EF Core), великі списки. Фаза 4 завершена (4a–4e).

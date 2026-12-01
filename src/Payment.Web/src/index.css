@@ -162,8 +162,14 @@ th {
 
 .status-unknown,
 .status-processing,
-.status-reserved {
+.status-reserved,
+.status-requested {
   color: var(--warn);
+}
+
+/* The refund badge sits next to the Refund button when a failed refund can be retried. */
+.status.refund {
+  margin-right: 0.5rem;
 }
 
 .pager {

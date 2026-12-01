@@ -11,6 +11,47 @@ export function isFinal(status: PaymentStatus): boolean {
   return status === 'Succeeded' || status === 'Failed'
 }
 
+export const refundStatuses = ['Requested', 'Processing', 'Unknown', 'Succeeded', 'Failed'] as const
+export type RefundStatus = (typeof refundStatuses)[number]
+
+export function isRefundFinal(status: RefundStatus): boolean {
+  return status === 'Succeeded' || status === 'Failed'
+}
+
+/** The payment's latest refund (ADR 0009). */
+export interface RefundSummary {
+  id: string
+  status: RefundStatus
+  failureReason: string | null
+}
+
+export interface Refund {
+  id: string
+  paymentId: string
+  status: RefundStatus
+  amount: number
+  currency: string
+  createdBy: string
+  providerRefundId: string | null
+  failureReason: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** A full refund is possible for a succeeded payment without a refund that is still alive. */
+export function isRefundable(payment: Payment): boolean {
+  return (
+    payment.status === 'Succeeded' && (payment.refund == null || payment.refund.status === 'Failed')
+  )
+}
+
+/** Anything on the row still waiting for the provider: the payment, or its refund. */
+export function isInFlight(payment: Payment): boolean {
+  return (
+    !isFinal(payment.status) || (payment.refund != null && !isRefundFinal(payment.refund.status))
+  )
+}
+
 export interface Payment {
   id: string
   status: PaymentStatus
@@ -25,6 +66,7 @@ export interface Payment {
   failureReason: string | null
   createdAt: string
   updatedAt: string
+  refund: RefundSummary | null
 }
 
 export interface PaymentFilters {
@@ -67,7 +109,7 @@ export function usePayments(filters: PaymentFilters) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === partner ? previous : undefined,
     refetchInterval: (query) =>
-      query.state.data?.items.some((p) => !isFinal(p.status)) ? IN_FLIGHT_POLL_MS : false,
+      query.state.data?.items.some(isInFlight) ? IN_FLIGHT_POLL_MS : false,
   })
 }
 
@@ -115,6 +157,37 @@ export function useCreatePayment() {
       // The new payment changes both the payments lists and the obligation balances.
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
+        queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
+      ])
+    },
+  })
+}
+
+export interface RequestRefundInput {
+  paymentId: string
+  /** One per refund intent (one per opening of the dialog), reused for every retry of it. */
+  idempotencyKey: string
+}
+
+export function useRequestRefund() {
+  const queryClient = useQueryClient()
+  const partner = useIdentityStore((s) => s.identity?.partner)
+
+  return useMutation({
+    mutationFn: (input: RequestRefundInput) =>
+      apiRequest<Refund>(`/api/payments/${input.paymentId}/refund`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': input.idempotencyKey },
+      }),
+    // Same rule as creating a payment: only an idempotent request may be retried automatically.
+    retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
+    retryDelay: 300,
+    onSuccess: async (refund) => {
+      if (!partner) return
+      // The row shows the refund; once it succeeds the obligation's balance changes too.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
+        queryClient.invalidateQueries({ queryKey: paymentKeys.detail(partner, refund.paymentId) }),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
       ])
     },

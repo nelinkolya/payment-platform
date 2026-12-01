@@ -45,6 +45,7 @@ export function makePayment(overrides: Partial<Payment> = {}): Payment {
     failureReason: null,
     createdAt: '2026-12-01T15:00:00Z',
     updatedAt: '2026-12-01T15:00:01Z',
+    refund: null,
     ...overrides,
   }
 }

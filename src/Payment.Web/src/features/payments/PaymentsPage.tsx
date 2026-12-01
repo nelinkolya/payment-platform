@@ -3,13 +3,16 @@ import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import {
   isFinal,
+  isRefundable,
   paymentStatuses,
   usePaymentUntilFinal,
   usePayments,
   type CreatePaymentInput,
+  type Payment,
   type PaymentStatus,
 } from './api'
 import { CreatePaymentDialog } from './CreatePaymentDialog'
+import { RefundDialog } from './RefundDialog'
 import { usePaymentFilters } from './usePaymentFilters'
 
 export function PaymentsPage() {
@@ -22,6 +25,18 @@ export function PaymentsPage() {
   // A payment request whose outcome is unknown outlives the dialog, with its idempotency key.
   const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
   const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
+  // The payment whose refund dialog is open (local UI state), and refund keys with an unknown outcome, per
+  // payment: reopening the dialog for that payment resumes the same request instead of starting a new one.
+  const [refunding, setRefunding] = useState<Payment | null>(null)
+  const [unresolvedRefunds, setUnresolvedRefunds] = useState<Record<string, string>>({})
+  const setUnresolvedRefund = useCallback((paymentId: string, key: string | null) => {
+    setUnresolvedRefunds((keys) => {
+      const next = { ...keys }
+      if (key) next[paymentId] = key
+      else delete next[paymentId]
+      return next
+    })
+  }, [])
 
   const totalPages = data ? Math.max(1, Math.ceil(data.totalCount / data.pageSize)) : 1
 
@@ -76,6 +91,7 @@ export function PaymentsPage() {
               <th className="num">Amount</th>
               <th>Status</th>
               <th>Operator</th>
+              <th>Refund</th>
             </tr>
           </thead>
           <tbody>
@@ -94,6 +110,25 @@ export function PaymentsPage() {
                   </span>
                 </td>
                 <td>{p.createdBy}</td>
+                <td>
+                  {p.refund && (
+                    <span
+                      className={`status refund status-${p.refund.status.toLowerCase()}`}
+                      title={p.refund.failureReason ?? undefined}
+                    >
+                      Refund {p.refund.status}
+                    </span>
+                  )}
+                  {isRefundable(p) && (
+                    <button
+                      type="button"
+                      aria-label={`Refund payment of ${formatMoney(p.amount)} to ${p.customerName}`}
+                      onClick={() => setRefunding(p)}
+                    >
+                      {unresolvedRefunds[p.id] ? 'Resume refund' : 'Refund'}
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -130,6 +165,14 @@ export function PaymentsPage() {
           onCreated={(payment) => {
             if (!isFinal(payment.status)) setTracked((ids) => [...ids, payment.id])
           }}
+        />
+      )}
+      {refunding && (
+        <RefundDialog
+          payment={refunding}
+          resumeKey={unresolvedRefunds[refunding.id] ?? null}
+          onUnresolvedChange={setUnresolvedRefund}
+          onClose={() => setRefunding(null)}
         />
       )}
       {tracked.map((id) => (

@@ -2,7 +2,7 @@
 
 Окремий сервіс (`src/MockPaymentProvider`, порт 5090, база `ProviderDb`), що імітує зовнішнього платіжного провайдера. Payment API звертається до нього лише через HTTP, а результат отримує webhook-ом.
 
-Стан на фазу 4c. Refund — фаза 4e.
+Стан на фазу 4e: платежі та повні refund-и (ADR 0009).
 
 ## `POST /payments`
 
@@ -46,6 +46,34 @@ Content-Type: application/json
 ```
 
 `status`: `pending` → `succeeded` | `declined`.
+
+## `POST /payments/{id}/refund`
+
+Повний refund успішного платежу провайдера (`{id}` — його id). Приймає й одразу відповідає, результат приходить webhook-ом.
+
+```http
+POST /payments/01a22d9c-2426-7210-b8b3-24802d274ad1/refund
+Idempotency-Key: 01a2310e-6c1f-7b0a-9d4e-2b4f8c1e5a77
+Content-Type: application/json
+
+{ "merchantReference": "01a2310e-6c1f-7b0a-9d4e-2b4f8c1e5a77", "amount": 25.00, "currency": "USD" }
+```
+
+| Відповідь | Коли | Payment API трактує як |
+|---|---|---|
+| **202** + тіло refund-у (`status: pending`) | Прийнято. Повтор із тим самим ключем і тим самим вмістом — **202** з тим самим refund-ом і `Idempotent-Replayed: true` | `Processing` |
+| **400** `payment_not_refundable` / `partial_refund_not_supported` / validation | Платіж не `succeeded`; сума ≠ сумі платежу; невалідний запит | Визначена відмова: `Failed` |
+| **404** | Платежу немає | Визначена відмова: `Failed` |
+| **409** `already_refunded` або «ключ уже використано» | У платежу вже є refund під іншим ключем; ключ використано для іншого refund-у | Немає визначеної відповіді: `Unknown`, далі reconciliation |
+
+- Не більше одного refund-у на платіж (унікальний індекс), лише повна сума.
+- Ті самі симуляції збоїв, що й для `POST /payments` (лічильники «наступні N» спільні).
+- Payment API надсилає `Idempotency-Key = merchantReference = refund.id`, однакові для всіх повторів.
+- Обробка асинхронна (`processingDelayMs`), refund успішного платежу завжди вдається.
+
+## `GET /refunds?merchantReference=…`
+
+Список refund-ів за id refund-у мерчанта, найстаріші першими (reconciliation refund-ів). `status`: `pending` → `succeeded`.
 
 ## Симуляції збоїв: `GET` / `PUT /simulation/settings`, `POST /simulation/reset`
 
@@ -98,3 +126,7 @@ Payment API відповідає:
 - **400** — невалідна подія.
 
 Провайдер робить одну спробу доставки кожної копії, без підпису. Недоставлені події повторно відправляються після перезапуску провайдера.
+
+**Refund-и.** Подія `refund.succeeded`: `eventId = {providerRefundId:N}:refund.succeeded`, `merchantReference` — id refund-у мерчанта, `providerPaymentId` — платіж провайдера, `providerRefundId` — refund провайдера. Подія одна (без `processing`), `duplicateWebhooks` діє й на неї.
+
+**Trace (ADR 0010).** Провайдер зберігає W3C `traceparent` вхідного запиту разом із платежем чи refund-ом і продовжує цей trace під час обробки. Тому webhook приходить до мерчанта з `traceparent` того самого trace.

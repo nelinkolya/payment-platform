@@ -67,6 +67,11 @@
 - Відправка провайдеру — повідомлення Transactional Outbox у транзакції створення платежу (ADR 0006): відправляється одразу після коміту, а фоновий worker підбирає все пропущене. Невизначена відповідь провайдера — `Unknown` з резервом і повтор із тим самим ключем; запізнілий webhook або успішний повтор завершує такий платіж. Визначена відмова провайдера (4xx) — `Failed`.
 - Контракт провайдера — [api-contracts/mock-provider.md](api-contracts/mock-provider.md).
 - Кожна спроба у провайдера — окремий `PaymentAttempt` зі стабільним ключем ідемпотентності для провайдера (фаза 4).
+- **Refund (ADR 0009):** лише повний і лише для `Succeeded`-платежу (інакше 409 `payment_not_refundable`). Не більше одного refund-у, що не `Failed`, на платіж (інакше 409 `refund_already_requested`).
+  - Стан: `Requested → Processing | Unknown → Succeeded | Failed`, з тими самими правилами переходів, що й у платежу. Невизначена відповідь — це `Unknown`, а не `Failed`.
+  - Платіж лишається `Succeeded`. Успішний refund: `Outstanding += a`, `PaidOff → Active`, ledger `RefundCompensation`.
+  - `POST /api/payments/{id}/refund` вимагає `Idempotency-Key`.
+- **Correlation (ADR 0010):** correlation id — це W3C trace id. Робота, відкладена через outbox або reconciliation, і webhook провайдера продовжують trace запиту, що її спричинив.
 
 ## 5. Partner та Operator
 
