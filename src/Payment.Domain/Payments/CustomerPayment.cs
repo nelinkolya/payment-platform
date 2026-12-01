@@ -1,4 +1,11 @@
+using Payment.Domain.Ledger;
+
 namespace Payment.Domain.Payments;
+
+/// <summary>What completing a payment did.</summary>
+/// <param name="Changed">False if the payment was already final: nothing changed.</param>
+/// <param name="LedgerEntry">The money movement to record, saved together with the balance change.</param>
+public readonly record struct PaymentCompletionResult(bool Changed, LedgerEntry? LedgerEntry);
 
 /// <summary>An intent to repay part or all of an obligation (spec §4).</summary>
 /// <remarks>
@@ -92,14 +99,14 @@ public sealed class CustomerPayment
             : throw new DomainException("invalid_amount", "Payment amount must be positive.");
 
     /// <summary>
-    /// Applies the provider's final result. Returns false if the payment is already final
-    /// (a duplicate or late webhook), in which case nothing changes.
+    /// Applies the provider's final result. Nothing changes if the payment is already final (a duplicate or
+    /// late webhook). A success also returns its ledger entry, which must be saved with the balance change.
     /// </summary>
     /// <remarks>
     /// Accepted from any non-final state: a fast webhook can arrive before the Processing status
     /// is saved, and Unknown payments are completed by a late webhook. Ordering is explored in phase 4.
     /// </remarks>
-    public bool Complete(
+    public PaymentCompletionResult Complete(
         Obligations.Obligation obligation,
         bool succeeded,
         string? providerPaymentId,
@@ -115,13 +122,15 @@ public sealed class CustomerPayment
 
         if (!Status.CanMoveTo(succeeded ? PaymentStatus.Succeeded : PaymentStatus.Failed))
         {
-            return false;
+            return new PaymentCompletionResult(false, null);
         }
 
+        LedgerEntry? entry = null;
         if (succeeded)
         {
             obligation.SettleReserved(Amount);
             Status = PaymentStatus.Succeeded;
+            entry = LedgerEntry.Settlement(this, now);
         }
         else
         {
@@ -134,6 +143,6 @@ public sealed class CustomerPayment
 
         ProviderPaymentId ??= providerPaymentId;
         UpdatedAt = now;
-        return true;
+        return new PaymentCompletionResult(true, entry);
     }
 }

@@ -5,8 +5,10 @@ using Payment.Application.Common;
 namespace Payment.Application.Payments;
 
 /// <summary>
-/// Applies a payment's final result to the payment and its obligation, safely under concurrency.
-/// Used by the provider webhook and by an outright provider rejection.
+/// Applies a payment's final result to the payment, its obligation and the ledger, safely under concurrency.
+/// The only way a payment becomes final: the provider webhook, reconciliation (through the same inbox handler,
+/// or "not found"), and an outright provider rejection all come here, so every completion side effect lives
+/// here (ADR 0007, 0008).
 /// </summary>
 /// <remarks>
 /// One transaction: lock the obligation (UPDLOCK), read the payment fresh, let the domain decide
@@ -51,10 +53,16 @@ public sealed class PaymentCompletion(IApplicationDbContext db, IObligationBalan
 
         // Read after the lock is held: the latest committed status, not one from before a concurrent completion.
         var payment = await db.Payments.SingleAsync(p => p.Id == paymentId, cancellationToken);
-        var changed = payment.Complete(obligation, succeeded, providerPaymentId, failureReason, time.GetUtcNow());
+        var result = payment.Complete(obligation, succeeded, providerPaymentId, failureReason, time.GetUtcNow());
 
-        if (changed)
+        if (result.Changed)
         {
+            // The ledger entry and the balance change it records: one SaveChanges, one transaction (ADR 0008).
+            if (result.LedgerEntry is { } entry)
+            {
+                db.LedgerEntries.Add(entry);
+            }
+
             await db.SaveChangesAsync(cancellationToken);
         }
 
@@ -63,6 +71,6 @@ public sealed class PaymentCompletion(IApplicationDbContext db, IObligationBalan
             await ownTransaction.CommitAsync(CancellationToken.None);
         }
 
-        return changed;
+        return result.Changed;
     }
 }

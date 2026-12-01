@@ -5,6 +5,7 @@ using Payment.Application.Messaging;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Customers;
+using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
@@ -34,6 +35,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 
     public DbSet<ReconciliationCheck> ReconciliationChecks => Set<ReconciliationCheck>();
 
+    public DbSet<LedgerEntry> LedgerEntries => Set<LedgerEntry>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -56,5 +59,6 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         configurationBuilder.Properties<PaymentStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<ObligationStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<IdempotencyStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<LedgerEntryType>().HaveConversion<string>().HaveMaxLength(30);
     }
 }

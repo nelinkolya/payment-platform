@@ -55,8 +55,8 @@ public sealed class ObligationAndPaymentTests
         var succeeded = CustomerPayment.Create(obligation, 7, Usd(300m), Now);
         var failed = CustomerPayment.Create(obligation, 7, Usd(200m), Now);
 
-        Assert.True(succeeded.Complete(obligation, succeeded: true, "p-1", null, Now));
-        Assert.True(failed.Complete(obligation, succeeded: false, "p-2", "insufficient_funds", Now));
+        Assert.True(succeeded.Complete(obligation, succeeded: true, "p-1", null, Now).Changed);
+        Assert.True(failed.Complete(obligation, succeeded: false, "p-2", "insufficient_funds", Now).Changed);
 
         Assert.Equal(Usd(700m), obligation.OutstandingAmount);
         Assert.Equal(Money.Zero, obligation.ReservedAmount);
@@ -72,9 +72,10 @@ public sealed class ObligationAndPaymentTests
         var payment = CustomerPayment.Create(obligation, 7, Usd(300m), Now);
         payment.Complete(obligation, true, "p-1", null, Now);
 
-        var changed = payment.Complete(obligation, false, "p-1", "late decline", Now);
+        var result = payment.Complete(obligation, false, "p-1", "late decline", Now);
 
-        Assert.False(changed);
+        Assert.False(result.Changed);
+        Assert.Null(result.LedgerEntry);
         Assert.Equal(PaymentStatus.Succeeded, payment.Status);
         Assert.Equal(Usd(700m), obligation.OutstandingAmount);
     }

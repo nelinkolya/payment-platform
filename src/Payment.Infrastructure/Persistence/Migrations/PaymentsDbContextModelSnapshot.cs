@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201152858_CleanupIndexes";
+    public override string LastMigrationId => "20261201154203_LedgerEntries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -269,6 +269,60 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                         FullName = "Sarah Thompson",
                         PartnerId = 2
                     });
+            });
+
+        modelBuilder.Entity("Payment.Domain.Ledger.LedgerEntry", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                SqlServerPropertyBuilderExtensions.UseIdentityColumn(id);
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(19, 2)
+                    .HasColumnType("decimal(19,2)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(3)
+                    .IsUnicode(false)
+                    .HasColumnType("char(3)")
+                    .IsFixedLength();
+
+                b.Property<int>("ObligationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("nvarchar(30)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ObligationId");
+
+                b.HasIndex("PaymentId", "Type")
+                    .IsUnique()
+                    .HasDatabaseName("UX_LedgerEntries_Payment_Type");
+
+                b.ToTable("LedgerEntries", t =>
+                    {
+                        t.HasTrigger("TR_LedgerEntries_Immutable");
+
+                        t.HasCheckConstraint("CK_LedgerEntries_Amount_Positive", "[Amount] > 0");
+                    });
+
+                b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
             });
 
         modelBuilder.Entity("Payment.Domain.Obligations.Obligation", b =>
@@ -551,6 +605,21 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Partners.Partner", null)
                     .WithMany()
                     .HasForeignKey("PartnerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Domain.Ledger.LedgerEntry", b =>
+            {
+                b.HasOne("Payment.Domain.Obligations.Obligation", null)
+                    .WithMany()
+                    .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Payments.CustomerPayment", null)
+                    .WithMany()
+                    .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

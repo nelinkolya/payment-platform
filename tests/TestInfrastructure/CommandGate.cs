@@ -7,12 +7,21 @@ namespace Payment.TestInfrastructure;
 
 /// <summary>
 /// Stops one DbContext right before a chosen SQL command, so a test can run something else in exactly that
-/// gap (e.g. between two reads of one transaction) and then let it continue. Deterministic: no delays.
-/// Registered on every <see cref="PaymentApiFactory"/>; without a hold it does nothing.
+/// gap (e.g. between two reads of one transaction) and then let it continue; or makes that command fail, as a
+/// crash would at that point (the open transaction rolls back, like on a dropped connection). Deterministic: no
+/// delays. Registered on every <see cref="PaymentApiFactory"/>; with nothing armed it does nothing.
 /// </summary>
 public sealed class CommandGate : DbCommandInterceptor
 {
     private readonly ConcurrentDictionary<DbContext, Hold> _holds = new(ReferenceEqualityComparer.Instance);
+    private Crash? _crash;
+
+    /// <summary>
+    /// The next command that <paramref name="matches"/> (on <paramref name="context"/>, or on any context if
+    /// null) throws <see cref="SimulatedCrashException"/> instead of running. Fires once.
+    /// </summary>
+    public Crash CrashBefore(Func<DbCommand, bool> matches, DbContext? context = null) =>
+        _crash = new Crash(matches, context);
 
     /// <summary>
     /// Holds <paramref name="context"/> before the <paramref name="occurrence"/>-th command that
@@ -49,6 +58,17 @@ public sealed class CommandGate : DbCommandInterceptor
 
     private async Task WaitIfHeldAsync(DbCommand command, CommandEventData eventData)
     {
+        if (
+            _crash is { } crash
+            && (crash.Context is null || ReferenceEquals(crash.Context, eventData.Context))
+            && crash.Matches(command)
+            && Interlocked.CompareExchange(ref _crash, null, crash) == crash
+        )
+        {
+            crash.Happened.TrySetResult();
+            throw new SimulatedCrashException();
+        }
+
         if (eventData.Context is not { } context || !_holds.TryGetValue(context, out var hold))
         {
             return;
@@ -60,6 +80,16 @@ public sealed class CommandGate : DbCommandInterceptor
             hold.Reached.TrySetResult();
             await hold.Release.Task;
         }
+    }
+
+    public sealed class Crash(Func<DbCommand, bool> matches, DbContext? context)
+    {
+        internal Func<DbCommand, bool> Matches { get; } = matches;
+
+        internal DbContext? Context { get; } = context;
+
+        /// <summary>Completed when the crash fired.</summary>
+        public TaskCompletionSource Happened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     public sealed class Hold(Func<DbCommand, bool> matches, int occurrence)
@@ -74,4 +104,17 @@ public sealed class CommandGate : DbCommandInterceptor
 
         internal bool IsDue(DbCommand command) => matches(command) && Interlocked.Decrement(ref _remaining) == 0;
     }
+}
+
+/// <summary>Thrown by <see cref="CommandGate"/> in place of a command: the process "died" right there.</summary>
+public sealed class SimulatedCrashException : Exception
+{
+    public SimulatedCrashException()
+        : base("Simulated crash before a database command.") { }
+
+    public SimulatedCrashException(string message)
+        : base(message) { }
+
+    public SimulatedCrashException(string message, Exception innerException)
+        : base(message, innerException) { }
 }
