@@ -89,7 +89,9 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
                       type="button"
                       aria-label={`Cancel instalment ${i.sequence}`}
                       disabled={cancel.isPending}
-                      onClick={() => cancel.mutate({ obligationId, instalmentId: i.id })}
+                      onClick={() =>
+                        cancel.mutate({ obligationId, instalmentId: i.id, version: i.version })
+                      }
                     >
                       Cancel
                     </button>

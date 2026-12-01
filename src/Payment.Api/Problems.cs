@@ -106,6 +106,18 @@ internal sealed partial class ApplicationExceptionHandler(
                 notFound.Message,
                 "not_found"
             ),
+            PreconditionFailedException stale => Problem(
+                StatusCodes.Status412PreconditionFailed,
+                "Precondition failed",
+                stale.Message,
+                "version_mismatch"
+            ),
+            PreconditionRequiredException required => Problem(
+                StatusCodes.Status428PreconditionRequired,
+                "Precondition required",
+                required.Message,
+                "if_match_required"
+            ),
             OperatorRequiredException operatorRequired => Problem(
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",

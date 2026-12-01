@@ -73,6 +73,12 @@ public sealed class ScheduledInstalment
     /// <summary>The operator behind the last change; null for the schedule's creation and for system changes.</summary>
     public int? UpdatedByOperatorId { get; private set; }
 
+    /// <summary>
+    /// SQL Server <c>rowversion</c>: changes with every write of the row, whoever makes it (an operator, a debit,
+    /// a payment that trims the schedule). The ETag a client sends back in If-Match (phase 7, ADR 0017).
+    /// </summary>
+    public byte[] Version { get; private set; } = [];
+
     /// <summary>The payment that is collecting it (Charging) or paid it in full (Paid).</summary>
     public Guid? PaymentId { get; private set; }
 

@@ -59,3 +59,73 @@ public sealed class OperatorRequiredException : Exception
     public OperatorRequiredException(string message, Exception innerException)
         : base(message, innerException) { }
 }
+
+/// <summary>
+/// The resource changed since the client read it: its If-Match version is not the current one (412, ADR 0017).
+/// </summary>
+public sealed class PreconditionFailedException : Exception
+{
+    public PreconditionFailedException() { }
+
+    public PreconditionFailedException(string message)
+        : base(message) { }
+
+    public PreconditionFailedException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+/// <summary>A change that must say which version it is based on came without If-Match (428, ADR 0017).</summary>
+public sealed class PreconditionRequiredException : Exception
+{
+    public PreconditionRequiredException()
+        : base("If-Match is required: send the version (ETag) of what you are changing (not \"*\").") { }
+
+    public PreconditionRequiredException(string message)
+        : base(message) { }
+
+    public PreconditionRequiredException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+/// <summary>What an If-Match header says about a resource's current version (RFC 9110 §13.1.1).</summary>
+public enum IfMatchResult
+{
+    /// <summary>No If-Match, or only "*": the change does not name the version it is based on (428).</summary>
+    Missing,
+
+    /// <summary>One of the listed strong tags is the current version.</summary>
+    Matches,
+
+    /// <summary>None of the listed tags is the current version (or none is a valid strong tag): 412.</summary>
+    Stale,
+}
+
+/// <summary>ETags for row versions: a quoted base64 string (RFC 9110 strong entity tag).</summary>
+public static class EntityTags
+{
+    public static string Format(byte[] version) => $"\"{Convert.ToBase64String(version)}\"";
+
+    /// <summary>
+    /// Compares an If-Match field with the current version the way RFC 9110 requires: a comma-separated list of
+    /// entity tags, strong comparison (a weak tag never matches), each tag compared as an opaque quoted string.
+    /// "*" would match any existing version, which says nothing about what the client saw, so it counts as missing.
+    /// </summary>
+    public static IfMatchResult Evaluate(string? ifMatch, byte[] current)
+    {
+        if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Trim() == "*")
+        {
+            return IfMatchResult.Missing;
+        }
+
+        var expected = Format(current);
+        foreach (var raw in ifMatch.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (string.Equals(raw, expected, StringComparison.Ordinal))
+            {
+                return IfMatchResult.Matches;
+            }
+        }
+
+        return IfMatchResult.Stale;
+    }
+}

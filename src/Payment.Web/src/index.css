@@ -422,3 +422,10 @@ label.checkbox {
   align-items: center;
   gap: 0.5rem;
 }
+
+.conflict {
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}

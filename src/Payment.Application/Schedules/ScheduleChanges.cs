@@ -18,10 +18,11 @@ public sealed record ChangeInstalmentCommand(DateOnly DueDate, decimal Amount);
 /// holds (ADR 0014).
 /// </para>
 /// <para>
-/// Deliberately naive (phase 6): the request is not checked against the version the operator was looking at.
-/// Two operators editing the same instalment — or an edit made on a screen from before an early repayment
-/// trimmed the schedule — end with the last write winning. Phase 7 reproduces that lost edit and fixes it
-/// with <c>rowversion</c> and <c>If-Match</c> (412).
+/// Optimistic concurrency (phase 7, ADR 0017): every change names the version of the instalment it is based on
+/// (If-Match, the instalment's rowversion). A different version means someone changed it meanwhile — another
+/// operator, a debit, a payment that trimmed it — and the change is refused with 412 instead of silently
+/// overwriting theirs (the lost edit of phase 6). The lock alone cannot prevent that: the operator read the
+/// form in another request, long before this transaction.
 /// </para>
 /// </remarks>
 public sealed class ScheduleChanges(
@@ -35,6 +36,7 @@ public sealed class ScheduleChanges(
         int obligationId,
         Guid instalmentId,
         ChangeInstalmentCommand command,
+        string? ifMatch,
         CancellationToken cancellationToken
     )
     {
@@ -52,6 +54,7 @@ public sealed class ScheduleChanges(
         return ApplyAsync(
             obligationId,
             instalmentId,
+            ifMatch,
             (schedule, obligationOutstanding, calendar, operatorId, now) =>
                 schedule.ChangeInstalment(
                     instalmentId,
@@ -71,11 +74,13 @@ public sealed class ScheduleChanges(
     public Task<ScheduleDetails> CancelInstalmentAsync(
         int obligationId,
         Guid instalmentId,
+        string? ifMatch,
         CancellationToken cancellationToken
     ) =>
         ApplyAsync(
             obligationId,
             instalmentId,
+            ifMatch,
             (schedule, _, _, operatorId, now) => schedule.CancelInstalment(instalmentId, operatorId, now),
             cancellationToken
         );
@@ -83,6 +88,7 @@ public sealed class ScheduleChanges(
     private async Task<ScheduleDetails> ApplyAsync(
         int obligationId,
         Guid instalmentId,
+        string? ifMatch,
         Action<PaymentSchedule, Money, BusinessCalendar, int, DateTimeOffset> change,
         CancellationToken cancellationToken
     )
@@ -103,18 +109,41 @@ public sealed class ScheduleChanges(
             var schedule = await db
                 .PaymentSchedules.Include(s => s.Instalments)
                 .SingleOrDefaultAsync(s => s.ObligationId == obligationId, cancellationToken);
-            if (schedule is null || schedule.Instalments.All(i => i.Id != instalmentId))
+            var instalment = schedule?.Instalments.SingleOrDefault(i => i.Id == instalmentId)
+                ?? throw new NotFoundException(
+                    $"Instalment {instalmentId} of obligation {obligationId} was not found."
+                );
+
+            // After the lookup, so that another partner's request is 404 (spec §5), not 428. Then the version the
+            // operator's change is based on, under the lock: nothing can change the row between this comparison
+            // and the write. A repeated cancel with the old version is a conflict too: the client cannot know
+            // what it would be confirming.
+            switch (EntityTags.Evaluate(ifMatch, instalment.Version))
             {
-                throw new NotFoundException($"Instalment {instalmentId} of obligation {obligationId} was not found.");
+                case IfMatchResult.Missing:
+                    throw new PreconditionRequiredException();
+                case IfMatchResult.Stale:
+                    throw new PreconditionFailedException(
+                        $"Instalment {instalment.Sequence} changed since you read it ({(instalment.UpdatedByOperatorId is null ? "by the system" : "by an operator")}); reload it and decide again."
+                    );
             }
 
-            change(schedule, obligation.OutstandingAmount, calendar, operatorId, time.GetUtcNow());
-            await db.SaveChangesAsync(cancellationToken);
+            // Also the concurrency token EF checks in the UPDATE itself (belt and braces).
+            db.Entry(instalment).Property(i => i.Version).OriginalValue = instalment.Version.ToArray();
+            change(schedule!, obligation.OutstandingAmount, calendar, operatorId, time.GetUtcNow());
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                throw new PreconditionFailedException("The instalment changed while saving; reload it.", ex);
+            }
             // Money-moving operations honour cancellation until commit (ADR 0011); so does this one.
             await transaction.CommitAsync(CancellationToken.None);
             db.ChangeTracker.Clear();
 
-            return await ScheduleQueries.GetDetailsAsync(db, identity.PartnerId, schedule.Id, CancellationToken.None)
+            return await ScheduleQueries.GetDetailsAsync(db, identity.PartnerId, schedule!.Id, CancellationToken.None)
                 ?? throw new InvalidOperationException($"Schedule {schedule.Id} disappeared after a change.");
         }
     }

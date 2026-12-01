@@ -61,20 +61,28 @@ internal static class Endpoints
                 CancellationToken ct
             ) => ToResult(await handler.HandleAsync(id, command, idempotencyKey, ct), http)
         );
+        // Optimistic concurrency (ADR 0017): both name the instalment's version in If-Match. The new versions are in
+        // the body (instalments[].version); no ETag header: the body is the whole schedule, not what was sent.
         obligations.MapPut(
             "/{id:int}/schedule/instalments/{instalmentId:guid}",
             (
                 int id,
                 Guid instalmentId,
                 ChangeInstalmentCommand command,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
                 ScheduleChanges changes,
                 CancellationToken ct
-            ) => changes.ChangeInstalmentAsync(id, instalmentId, command, ct)
+            ) => changes.ChangeInstalmentAsync(id, instalmentId, command, ifMatch, ct)
         );
         obligations.MapPost(
             "/{id:int}/schedule/instalments/{instalmentId:guid}/cancel",
-            (int id, Guid instalmentId, ScheduleChanges changes, CancellationToken ct) =>
-                changes.CancelInstalmentAsync(id, instalmentId, ct)
+            (
+                int id,
+                Guid instalmentId,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
+                ScheduleChanges changes,
+                CancellationToken ct
+            ) => changes.CancelInstalmentAsync(id, instalmentId, ifMatch, ct)
         );
 
         // The obligation's direct-debit mandate (ADR 0015): latest one, create (idempotent), revoke.

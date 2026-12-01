@@ -47,6 +47,9 @@ internal sealed class ScheduledInstalmentConfiguration : IEntityTypeConfiguratio
     {
         builder.ToTable("ScheduledInstalments", table => table.HasCheckConstraint(CheckAmountPositive, "[Amount] > 0"));
         builder.Property(i => i.Id).ValueGeneratedNever();
+        // Optimistic concurrency (ADR 0017): a concurrency token too, so even a write that skipped the If-Match
+        // check could not overwrite a newer row.
+        builder.Property(i => i.Version).IsRowVersion();
         builder
             .HasOne<Operator>()
             .WithMany()

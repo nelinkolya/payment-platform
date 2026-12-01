@@ -290,34 +290,68 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         return await (client ?? own!).SendAsync(request, Ct);
     }
 
+    /// <summary>
+    /// PUT an instalment. If-Match: <paramref name="ifMatch"/> if given; otherwise the instalment's current version,
+    /// as an operator with an up-to-date screen would send; <paramref name="sendIfMatch"/> false sends none.
+    /// </summary>
     protected async Task<HttpResponseMessage> PutInstalmentAsync(
         int obligationId,
         Guid instalmentId,
         DateOnly dueDate,
         decimal amount,
-        HttpClient? client = null
+        HttpClient? client = null,
+        string? ifMatch = null,
+        bool sendIfMatch = true
     )
     {
         using var own = client is null ? ClientFor() : null;
-        return await (client ?? own!).PutAsJsonAsync(
-            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}",
-            new { dueDate, amount },
-            Ct
-        );
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put,
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}"
+        )
+        {
+            Content = JsonContent.Create(new { dueDate, amount }),
+        };
+        await AddIfMatchAsync(request, instalmentId, ifMatch, sendIfMatch);
+        return await (client ?? own!).SendAsync(request, Ct);
     }
 
+    /// <summary>Cancel an instalment; If-Match as for <see cref="PutInstalmentAsync"/>.</summary>
     protected async Task<HttpResponseMessage> CancelInstalmentAsync(
         int obligationId,
         Guid instalmentId,
-        HttpClient? client = null
+        HttpClient? client = null,
+        string? ifMatch = null,
+        bool sendIfMatch = true
     )
     {
         using var own = client is null ? ClientFor() : null;
-        return await (client ?? own!).PostAsync(
-            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}/cancel",
-            content: null,
-            Ct
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}/cancel"
         );
+        await AddIfMatchAsync(request, instalmentId, ifMatch, sendIfMatch);
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>The instalment's current version as an ETag (what GET schedule shows), or a dummy if it has none.</summary>
+    protected async Task<string> CurrentVersionAsync(Guid instalmentId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        var version = await db
+            .ScheduledInstalments.Where(i => i.Id == instalmentId)
+            .Select(i => i.Version)
+            .SingleOrDefaultAsync(Ct);
+        return Payment.Application.Common.EntityTags.Format(version ?? [0]);
+    }
+
+    private async Task AddIfMatchAsync(HttpRequestMessage request, Guid instalmentId, string? ifMatch, bool send)
+    {
+        if (send)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch ?? await CurrentVersionAsync(instalmentId));
+        }
     }
 
     protected static async Task<ScheduleDetails> ReadScheduleResponseAsync(HttpResponseMessage response) =>
