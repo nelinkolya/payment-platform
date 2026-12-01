@@ -328,15 +328,17 @@ Timeout не означає Failed: провайдер міг провести �
 
 Відкрити застосунок у двох браузерах під різними операторами.
 
-- [ ] Два оператори одночасно редагують графік.
-- [ ] Один скасовує заплановане списання, інший підтверджує його (або його запускає Hangfire job).
-- [ ] Webhook змінює статус під час редагування.
+- [x] Два оператори одночасно редагують графік (7a: rowversion, If-Match → 412, UI конфлікту).
+- [x] Один скасовує заплановане списання, інший підтверджує його (або його запускає Hangfire job): скасування з версією, змінена списанням частина → 412 (7a).
+- [x] Webhook змінює статус під час редагування: обрізання графіка платежем змінює rowversion → застаріле редагування 412 (7a).
 - [ ] SignalR від'єднується під час обробки.
 - [ ] Після reconnect клієнт отримує актуальний стан через refetch.
 
+Фаза 7 розбита на PR: **7a** — optimistic concurrency ([ADR 0017](adr/0017-optimistic-concurrency.md), [scenarios/lost-edit.md](scenarios/lost-edit.md)); **7b** — SignalR.
+
 Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
 
-- [ ] Playwright-тест із двома browser contexts.
+- [x] Playwright-тест із двома browser contexts (`schedule-conflict.spec.ts`, 7a).
 
 ### Фаза 8. Extended pipeline та завершення
 

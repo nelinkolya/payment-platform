@@ -16,7 +16,9 @@ public sealed record InstalmentDetails(
     decimal Amount,
     InstalmentStatus Status,
     string? UpdatedBy,
-    DateTimeOffset UpdatedAt
+    DateTimeOffset UpdatedAt,
+    /// <summary>The instalment's version: send it back as If-Match (a quoted ETag) to change it (ADR 0017).</summary>
+    string Version
 );
 
 /// <summary>GET /api/obligations/{id}/schedule.</summary>
@@ -99,7 +101,8 @@ public sealed class ScheduleQueries(PaymentsDbContext db, ICurrentIdentity ident
                     i.Amount.Amount,
                     i.Status,
                     i.UpdatedByOperatorId is { } id ? operators[id] : null,
-                    i.UpdatedAt
+                    i.UpdatedAt,
+                    EntityTags.Format(i.Version)
                 ))
                 .ToList()
         );

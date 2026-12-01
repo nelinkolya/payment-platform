@@ -1,8 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
+import { formatMoney } from '../../format'
 import { earliestDueDate, useChangeInstalment, type Instalment } from './api'
 
 // The same amount rule as a payment: a string all the way into the JSON body, never a float.
@@ -95,16 +96,23 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
     if (dialog && !dialog.open) dialog.showModal?.()
   }, [])
 
-  const onSubmit = handleSubmit(async (values) => {
+  // The version the operator's edit is based on: the one the dialog was opened with, not whatever the cache
+  // holds later. A refresh while the dialog is open does not move it; only "Save mine anyway" does, knowingly.
+  const [baseVersion, setBaseVersion] = useState(instalment.version)
+  const conflict = change.error instanceof ApiError && change.error.status === 412
+
+  async function save(values: FormValues, version: string) {
     try {
       await change.mutateAsync({
         obligationId,
         instalmentId: instalment.id,
         dueDate: values.dueDate,
         amount: values.amount,
+        version,
       })
       onClose()
     } catch (error) {
+      if (error instanceof ApiError && error.status === 412) return // shown as the conflict panel
       if (!(error instanceof ApiError)) {
         setError('root', {
           message: 'The change could not be sent. Check the schedule and try again.',
@@ -116,6 +124,14 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
         (error.code ? FIELD_BY_CODE[error.code] : undefined)
       setError(field ?? 'root', { message: error.fieldErrors.amount?.[0] ?? error.message })
     }
+  }
+
+  const onSubmit = handleSubmit((values) => save(values, baseVersion))
+
+  // Overwrite knowingly: based on the version the operator has now seen in the conflict panel.
+  const saveAnyway = handleSubmit((values) => {
+    setBaseVersion(instalment.version)
+    return save(values, instalment.version)
   })
 
   const busy = isSubmitting || change.isPending
@@ -157,10 +173,35 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
           </label>
           {errors.amount && <p className="field-error">{errors.amount.message}</p>}
         </fieldset>
-        {errors.root && (
+        {errors.root && !conflict && (
           <p role="alert" className="field-error">
             {errors.root.message}
           </p>
+        )}
+        {conflict && (
+          <div role="alert" className="conflict">
+            <p>
+              {instalment.updatedBy ?? 'The system'} changed this instalment while you were editing
+              it. It is now due {instalment.dueDate}, {formatMoney(instalment.amount)} (
+              {instalment.status}).
+            </p>
+            <div className="actions start">
+              <button type="button" onClick={requestClose} disabled={busy}>
+                Discard my changes
+              </button>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  instalment.version === baseVersion ||
+                  (instalment.status !== 'Planned' && instalment.status !== 'Missed')
+                }
+                onClick={() => void saveAnyway()}
+              >
+                Save mine anyway
+              </button>
+            </div>
+          </div>
         )}
         <div className="actions">
           <button type="button" onClick={requestClose} disabled={busy}>

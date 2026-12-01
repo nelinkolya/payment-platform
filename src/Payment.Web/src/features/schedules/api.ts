@@ -23,6 +23,8 @@ export interface Instalment {
   status: InstalmentStatus
   updatedBy: string | null
   updatedAt: string
+  /** The instalment's version (an ETag): sent back as If-Match to change it (ADR 0017). */
+  version: string
 }
 
 /** GET /api/obligations/{id}/schedule (ADR 0014). */
@@ -101,7 +103,8 @@ function useScheduleCache() {
      * trimmed it): show the server's version instead of the one that caused the conflict.
      */
     refreshOnConflict: (error: Error, input: { obligationId: number }) => {
-      if (partner && error instanceof ApiError && error.status === 409) {
+      // 409 (a business conflict) and 412 (changed since read, ADR 0017) both mean the screen is out of date.
+      if (partner && error instanceof ApiError && (error.status === 409 || error.status === 412)) {
         void queryClient.invalidateQueries({
           queryKey: scheduleKeys.detail(partner, input.obligationId),
         })
@@ -137,11 +140,13 @@ export interface ChangeInstalmentInput {
   dueDate: string
   /** Validated decimal string; spliced into the JSON as a number without passing through a float. */
   amount: string
+  /** The version the change is based on (If-Match). */
+  version: string
 }
 
 /**
- * Not retried automatically: the edit is last-write-wins (phase 6), so a silent retry could overwrite a
- * change another operator made in between. The operator decides.
+ * Sends the version the operator's change is based on (If-Match): a change made meanwhile by someone else is
+ * refused with 412 instead of being overwritten (ADR 0017). Never retried automatically: the operator decides.
  */
 export function useChangeInstalment() {
   const { store, refreshOnConflict } = useScheduleCache()
@@ -152,6 +157,7 @@ export function useChangeInstalment() {
         {
           method: 'PUT',
           json: `{"dueDate":${JSON.stringify(input.dueDate)},"amount":${input.amount}}`,
+          headers: { 'If-Match': input.version },
         },
       ),
     onSuccess: store,
@@ -162,10 +168,10 @@ export function useChangeInstalment() {
 export function useCancelInstalment() {
   const { store, refreshOnConflict } = useScheduleCache()
   return useMutation({
-    mutationFn: (input: { obligationId: number; instalmentId: string }) =>
+    mutationFn: (input: { obligationId: number; instalmentId: string; version: string }) =>
       apiRequest<Schedule>(
         `/api/obligations/${input.obligationId}/schedule/instalments/${input.instalmentId}/cancel`,
-        { method: 'POST' },
+        { method: 'POST', headers: { 'If-Match': input.version } },
       ),
     onSuccess: store,
     onError: refreshOnConflict,

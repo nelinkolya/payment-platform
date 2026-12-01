@@ -19,6 +19,7 @@ function instalment(sequence: number, overrides: Partial<Instalment> = {}): Inst
     status: 'Planned',
     updatedBy: null,
     updatedAt: '2026-12-01T15:00:00Z',
+    version: `"v-${sequence}-1"`,
     ...overrides,
   }
 }
@@ -390,5 +391,62 @@ describe('Obligation page: edge cases', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(bodies).toEqual([{ dueDate: '2027-02-19', amount: 120 }]))
+  })
+
+  it('a change based on an old version shows who changed it, and can be saved over it knowingly', async () => {
+    const sent: (string | null)[] = []
+    server.use(
+      http.put('/api/obligations/1/schedule/instalments/inst-2', async ({ request }) => {
+        const ifMatch = request.headers.get('If-Match')
+        sent.push(ifMatch)
+        if (ifMatch === '"v-2-1"') {
+          // Bob saved first: the server holds his version now.
+          state.schedule = makeSchedule([
+            instalment(1),
+            instalment(2, { amount: 120, updatedBy: 'bob', version: '"v-2-2"' }),
+            instalment(3),
+            instalment(4),
+          ])
+          return HttpResponse.json(
+            {
+              status: 412,
+              code: 'version_mismatch',
+              detail: 'Instalment 2 changed since you read it.',
+            },
+            { status: 412 },
+          )
+        }
+        const body = (await request.json()) as { dueDate: string; amount: number }
+        return answer(
+          makeSchedule([
+            instalment(1),
+            instalment(2, { amount: body.amount, updatedBy: 'alice', version: '"v-2-3"' }),
+            instalment(3),
+            instalment(4),
+          ]),
+        )
+      }),
+    )
+    const user = renderPage(makeSchedule(fourOf250()))
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    await user.clear(within(dialog).getByLabelText('Amount (USD)'))
+    await user.type(within(dialog).getByLabelText('Amount (USD)'), '100')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    const conflict = await within(dialog).findByText(
+      /bob changed this instalment while you were editing it/,
+    )
+    expect(conflict).toHaveTextContent('$120.00')
+    expect(within(dialog).getByLabelText('Amount (USD)')).toHaveValue('100') // the operator's own value stays
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save mine anyway' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(sent).toEqual(['"v-2-1"', '"v-2-2"'])
+    expect(within(table).getAllByRole('row')[2]).toHaveTextContent('$100.00')
   })
 })

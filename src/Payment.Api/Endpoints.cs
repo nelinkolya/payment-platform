@@ -61,20 +61,35 @@ internal static class Endpoints
                 CancellationToken ct
             ) => ToResult(await handler.HandleAsync(id, command, idempotencyKey, ct), http)
         );
+        // Optimistic concurrency (ADR 0017): both name the instalment's version in If-Match; the answer carries the
+        // changed instalment's new version as ETag.
         obligations.MapPut(
             "/{id:int}/schedule/instalments/{instalmentId:guid}",
-            (
+            async (
                 int id,
                 Guid instalmentId,
                 ChangeInstalmentCommand command,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
                 ScheduleChanges changes,
+                HttpContext http,
                 CancellationToken ct
-            ) => changes.ChangeInstalmentAsync(id, instalmentId, command, ct)
+            ) =>
+                WithETag(
+                    await changes.ChangeInstalmentAsync(id, instalmentId, command, ifMatch, ct),
+                    instalmentId,
+                    http
+                )
         );
         obligations.MapPost(
             "/{id:int}/schedule/instalments/{instalmentId:guid}/cancel",
-            (int id, Guid instalmentId, ScheduleChanges changes, CancellationToken ct) =>
-                changes.CancelInstalmentAsync(id, instalmentId, ct)
+            async (
+                int id,
+                Guid instalmentId,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
+                ScheduleChanges changes,
+                HttpContext http,
+                CancellationToken ct
+            ) => WithETag(await changes.CancelInstalmentAsync(id, instalmentId, ifMatch, ct), instalmentId, http)
         );
 
         // The obligation's direct-debit mandate (ADR 0015): latest one, create (idempotent), revoke.
@@ -157,6 +172,16 @@ internal static class Endpoints
                 queries.GetAsync(id, ct)
             )
             .WithTags("Refunds");
+    }
+
+    private static ScheduleDetails WithETag(ScheduleDetails schedule, Guid instalmentId, HttpContext http)
+    {
+        if (schedule.Instalments.SingleOrDefault(i => i.Id == instalmentId) is { } changed)
+        {
+            http.Response.Headers.ETag = changed.Version;
+        }
+
+        return schedule;
     }
 
     /// <summary>Maps the idempotent outcomes to HTTP (docs/api-contracts/idempotency.md).</summary>

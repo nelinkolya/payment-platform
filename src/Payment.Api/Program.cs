@@ -36,6 +36,10 @@ app.UseStatusCodePages();
 
 app.MapDefaultEndpoints();
 app.MapPaymentPlatformApi();
+if (app.Environment.IsDevelopment())
+{
+    app.MapDevelopmentApi(); // E2E setup only: never in other environments
+}
 app.UseBackgroundJobs();
 
 // Local development and tests only: apply EF Core migrations (including seed data) at startup.

@@ -59,3 +59,61 @@ public sealed class OperatorRequiredException : Exception
     public OperatorRequiredException(string message, Exception innerException)
         : base(message, innerException) { }
 }
+
+/// <summary>
+/// The resource changed since the client read it: its If-Match version is not the current one (412, ADR 0017).
+/// </summary>
+public sealed class PreconditionFailedException : Exception
+{
+    public PreconditionFailedException() { }
+
+    public PreconditionFailedException(string message)
+        : base(message) { }
+
+    public PreconditionFailedException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+/// <summary>A change that must say which version it is based on came without If-Match (428, ADR 0017).</summary>
+public sealed class PreconditionRequiredException : Exception
+{
+    public PreconditionRequiredException()
+        : base("If-Match is required: send the version (ETag) of what you are changing.") { }
+
+    public PreconditionRequiredException(string message)
+        : base(message) { }
+
+    public PreconditionRequiredException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+/// <summary>ETags for row versions: a quoted base64 string (RFC 9110 strong entity tag).</summary>
+public static class EntityTags
+{
+    public static string Format(byte[] version) => $"\"{Convert.ToBase64String(version)}\"";
+
+    /// <summary>The version an If-Match names; null if missing. A malformed tag matches nothing (412).</summary>
+    public static byte[]? ParseIfMatch(string? ifMatch)
+    {
+        if (string.IsNullOrWhiteSpace(ifMatch))
+        {
+            return null;
+        }
+
+        var tag = ifMatch.Trim();
+        if (tag.StartsWith("W/", StringComparison.Ordinal))
+        {
+            tag = tag[2..]; // a weak tag compares weakly; a rowversion has no weaker form, so take it as is
+        }
+
+        tag = tag.Trim('"');
+        try
+        {
+            return Convert.FromBase64String(tag);
+        }
+        catch (FormatException)
+        {
+            return [];
+        }
+    }
+}
