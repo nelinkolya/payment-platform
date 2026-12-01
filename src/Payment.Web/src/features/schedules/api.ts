@@ -1,0 +1,143 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, apiRequest } from '../../api/client'
+import { useIdentityStore } from '../../identity/identityStore'
+import { obligationKeys } from '../obligations/api'
+import { isUnknownOutcome } from '../payments/api'
+
+export type InstalmentStatus = 'Planned' | 'Cancelled' | 'Removed'
+
+export interface Instalment {
+  id: string
+  sequence: number
+  /** The date the monthly rule produced (YYYY-MM-DD), before moving to a working day. */
+  nominalDate: string
+  /** The working day it is due (YYYY-MM-DD, business date in America/New_York). */
+  dueDate: string
+  amount: number
+  status: InstalmentStatus
+  updatedBy: string | null
+  updatedAt: string
+}
+
+/** GET /api/obligations/{id}/schedule (ADR 0014). */
+export interface Schedule {
+  id: string
+  obligationId: number
+  createdBy: string
+  createdAt: string
+  outstandingAmount: number
+  plannedAmount: number
+  /** Owed but not planned, e.g. a cancelled instalment. */
+  unscheduledAmount: number
+  currency: string
+  instalments: Instalment[]
+}
+
+/** The schedule is part of the obligation: its key sits under `obligationKeys.all`. */
+export const scheduleKeys = {
+  detail: (partner: string, obligationId: number) =>
+    [...obligationKeys.all(partner), 'schedule', obligationId] as const,
+}
+
+/** The obligation's schedule, or null when it has none yet (404). */
+export function useSchedule(obligationId: number) {
+  const partner = useIdentityStore((s) => s.identity?.partner)
+  return useQuery({
+    queryKey: scheduleKeys.detail(partner ?? '', obligationId),
+    queryFn: async ({ signal }) => {
+      try {
+        return await apiRequest<Schedule>(`/api/obligations/${obligationId}/schedule`, { signal })
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+    enabled: partner !== undefined,
+    // An early repayment trims the schedule in the background: refetch whenever the page opens.
+    staleTime: 0,
+  })
+}
+
+export interface CreateScheduleInput {
+  obligationId: number
+  instalmentCount: number
+  /** YYYY-MM-DD */
+  firstDueDate: string
+  /** One per schedule intent (one per form), reused for every retry of it. */
+  idempotencyKey: string
+}
+
+function useStoreSchedule() {
+  const queryClient = useQueryClient()
+  const partner = useIdentityStore((s) => s.identity?.partner)
+  return (schedule: Schedule) => {
+    if (partner) {
+      queryClient.setQueryData(scheduleKeys.detail(partner, schedule.obligationId), schedule)
+    }
+  }
+}
+
+export function useCreateSchedule() {
+  const store = useStoreSchedule()
+  return useMutation({
+    mutationFn: (input: CreateScheduleInput) =>
+      apiRequest<Schedule>(`/api/obligations/${input.obligationId}/schedule`, {
+        method: 'POST',
+        json: JSON.stringify({
+          instalmentCount: input.instalmentCount,
+          firstDueDate: input.firstDueDate,
+        }),
+        headers: { 'Idempotency-Key': input.idempotencyKey },
+      }),
+    // Idempotent by key, so an unknown outcome may be retried once with the same key.
+    retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
+    retryDelay: 300,
+    onSuccess: store,
+  })
+}
+
+export interface ChangeInstalmentInput {
+  obligationId: number
+  instalmentId: string
+  /** YYYY-MM-DD */
+  dueDate: string
+  /** Validated decimal string; spliced into the JSON as a number without passing through a float. */
+  amount: string
+}
+
+/**
+ * Not retried automatically: the edit is last-write-wins (phase 6), so a silent retry could overwrite a
+ * change another operator made in between. The operator decides.
+ */
+export function useChangeInstalment() {
+  const store = useStoreSchedule()
+  return useMutation({
+    mutationFn: (input: ChangeInstalmentInput) =>
+      apiRequest<Schedule>(
+        `/api/obligations/${input.obligationId}/schedule/instalments/${input.instalmentId}`,
+        {
+          method: 'PUT',
+          json: `{"dueDate":${JSON.stringify(input.dueDate)},"amount":${input.amount}}`,
+        },
+      ),
+    onSuccess: store,
+  })
+}
+
+export function useCancelInstalment() {
+  const store = useStoreSchedule()
+  return useMutation({
+    mutationFn: (input: { obligationId: number; instalmentId: string }) =>
+      apiRequest<Schedule>(
+        `/api/obligations/${input.obligationId}/schedule/instalments/${input.instalmentId}/cancel`,
+        { method: 'POST' },
+      ),
+    onSuccess: store,
+  })
+}
+
+/** Today's business date (America/New_York, spec §6) as YYYY-MM-DD: the earliest a date may not be. */
+export function businessToday(now: Date = new Date()): string {
+  // en-CA formats as YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now)
+}

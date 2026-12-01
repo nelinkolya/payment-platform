@@ -1,0 +1,210 @@
+using Payment.Domain.Calendar;
+using Payment.Domain.Obligations;
+
+namespace Payment.Domain.Schedules;
+
+/// <summary>
+/// The plan for repaying an obligation in monthly instalments (spec §4.1, ADR 0014). One per obligation.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Invariant: the planned instalments never add up to more than the obligation's outstanding amount, so the
+/// schedule never plans to collect more than is owed. They may add up to less: a cancelled instalment's
+/// amount stays owed, unscheduled.
+/// </para>
+/// <para>
+/// The schedule plans; it does not move money. Payments still go through the reservation and completion
+/// paths (ADR 0004). When a payment succeeds, <see cref="FitTo"/> trims the schedule from the end.
+/// </para>
+/// </remarks>
+public sealed class PaymentSchedule
+{
+    public const int MaxInstalments = 60;
+
+    private readonly List<ScheduledInstalment> _instalments = [];
+
+    private PaymentSchedule() { }
+
+    private PaymentSchedule(Guid id, int partnerId, int obligationId, int operatorId, DateTimeOffset now)
+    {
+        Id = id;
+        PartnerId = partnerId;
+        ObligationId = obligationId;
+        CreatedByOperatorId = operatorId;
+        CreatedAt = now;
+    }
+
+    public Guid Id { get; private set; }
+
+    public int PartnerId { get; private set; }
+
+    public int ObligationId { get; private set; }
+
+    public int CreatedByOperatorId { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    public IReadOnlyList<ScheduledInstalment> Instalments => _instalments;
+
+    /// <summary>What the planned instalments add up to.</summary>
+    public Money PlannedAmount =>
+        _instalments.Where(i => i.Status == InstalmentStatus.Planned).Aggregate(Money.Zero, (sum, i) => sum + i.Amount);
+
+    /// <summary>
+    /// Splits the obligation's outstanding amount into <paramref name="instalmentCount"/> monthly instalments.
+    /// </summary>
+    /// <remarks>
+    /// Amounts (spec §2): each part rounded down to the cent, the remainder added to the last one, so the
+    /// parts always add up to the whole. Dates: the first date plus n months, each counted from the first date
+    /// (31 Jan → 28/29 Feb → 31 Mar, no drift to the 28th), then moved to the next working day.
+    /// </remarks>
+    /// <param name="id">Chosen by the caller: the idempotency key is claimed for it before the schedule can be built.</param>
+    public static PaymentSchedule Create(
+        Guid id,
+        Obligation obligation,
+        int instalmentCount,
+        DateOnly firstDate,
+        DateOnly today,
+        BusinessCalendar calendar,
+        int operatorId,
+        DateTimeOffset now
+    )
+    {
+        ArgumentNullException.ThrowIfNull(obligation);
+        ArgumentNullException.ThrowIfNull(calendar);
+
+        if (obligation.Status != ObligationStatus.Active)
+        {
+            throw new DomainException(
+                "obligation_not_active",
+                $"Obligation {obligation.Reference} is {obligation.Status}."
+            );
+        }
+
+        if (instalmentCount is < 1 or > MaxInstalments)
+        {
+            throw new DomainException(
+                "invalid_instalment_count",
+                $"A schedule has between 1 and {MaxInstalments} instalments."
+            );
+        }
+
+        EnsureFuture(firstDate, today);
+
+        var total = obligation.OutstandingAmount;
+        var part = Money.FromDecimal(decimal.Floor(total.Amount * 100m / instalmentCount) / 100m);
+        if (!part.IsPositive)
+        {
+            throw new DomainException(
+                "instalment_too_small",
+                $"{total} cannot be split into {instalmentCount} instalments of at least one cent."
+            );
+        }
+
+        var schedule = new PaymentSchedule(id, obligation.PartnerId, obligation.Id, operatorId, now);
+        var allocated = Money.Zero;
+        for (var n = 0; n < instalmentCount; n++)
+        {
+            var amount = n == instalmentCount - 1 ? total - allocated : part;
+            allocated += amount;
+            var nominal = firstDate.AddMonths(n);
+            schedule._instalments.Add(
+                new ScheduledInstalment(schedule.Id, n + 1, nominal, calendar.OnOrNextBusinessDay(nominal), amount, now)
+            );
+        }
+
+        return schedule;
+    }
+
+    /// <summary>An operator moves an instalment and/or changes its amount.</summary>
+    /// <param name="outstanding">The obligation's outstanding amount, read under its lock.</param>
+    public void ChangeInstalment(
+        Guid instalmentId,
+        DateOnly dueDate,
+        Money amount,
+        Money outstanding,
+        DateOnly today,
+        BusinessCalendar calendar,
+        int operatorId,
+        DateTimeOffset now
+    )
+    {
+        ArgumentNullException.ThrowIfNull(calendar);
+        var instalment = Find(instalmentId);
+
+        if (!amount.IsPositive)
+        {
+            throw new DomainException("invalid_amount", "Instalment amount must be greater than zero.");
+        }
+
+        EnsureFuture(dueDate, today);
+        if (!calendar.IsBusinessDay(dueDate))
+        {
+            throw new DomainException(
+                "not_a_business_day",
+                $"{dueDate:yyyy-MM-dd} is a weekend or a bank holiday; choose a working day."
+            );
+        }
+
+        var others = PlannedAmount - (instalment.Status == InstalmentStatus.Planned ? instalment.Amount : Money.Zero);
+        if (others + amount > outstanding)
+        {
+            throw new DomainException(
+                "schedule_exceeds_outstanding",
+                $"The planned instalments would add up to {others + amount}, more than the {outstanding} outstanding."
+            );
+        }
+
+        instalment.Change(dueDate, amount, operatorId, now);
+    }
+
+    /// <returns>False if the instalment was already cancelled (a repeated cancel is not an error).</returns>
+    public bool CancelInstalment(Guid instalmentId, int operatorId, DateTimeOffset now) =>
+        Find(instalmentId).Cancel(operatorId, now);
+
+    /// <summary>
+    /// After a payment succeeded: if the planned instalments now add up to more than is outstanding, the excess
+    /// comes off the latest instalments first (the term gets shorter, earlier amounts stay as agreed).
+    /// </summary>
+    /// <returns>True if anything changed.</returns>
+    public bool FitTo(Money outstanding, DateTimeOffset now)
+    {
+        var excess = PlannedAmount - outstanding;
+        if (!excess.IsPositive)
+        {
+            return false;
+        }
+
+        foreach (
+            var instalment in _instalments
+                .Where(i => i.Status == InstalmentStatus.Planned)
+                .OrderByDescending(i => i.DueDate)
+                .ThenByDescending(i => i.Sequence)
+                .ToList()
+        )
+        {
+            excess = instalment.Absorb(excess, now);
+            if (!excess.IsPositive)
+            {
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    private ScheduledInstalment Find(Guid instalmentId) =>
+        _instalments.SingleOrDefault(i => i.Id == instalmentId)
+        ?? throw new DomainException("instalment_not_found", $"Instalment {instalmentId} is not in this schedule.");
+
+    private static void EnsureFuture(DateOnly date, DateOnly today)
+    {
+        if (date <= today)
+        {
+            throw new DomainException(
+                "invalid_due_date",
+                $"The date must be after today ({today:yyyy-MM-dd}, America/New_York)."
+            );
+        }
+    }
+}

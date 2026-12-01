@@ -6,6 +6,7 @@ using Payment.Application.Identities;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 using Payment.Domain.Obligations;
 using Payment.Domain.Payments;
 
@@ -42,6 +43,37 @@ internal static class Endpoints
         );
         obligations.MapGet("/{id:int}", (int id, ObligationQueries queries, CancellationToken ct) =>
             queries.GetAsync(id, ct)
+        );
+
+        // The obligation's payment schedule (ADR 0014). Creating it is idempotent like every state-creating POST.
+        obligations.MapGet("/{id:int}/schedule", (int id, ScheduleQueries queries, CancellationToken ct) =>
+            queries.GetByObligationAsync(id, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/schedule",
+            async (
+                int id,
+                CreateScheduleCommand command,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                CreateScheduleHandler handler,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await handler.HandleAsync(id, command, idempotencyKey, ct), http)
+        );
+        obligations.MapPut(
+            "/{id:int}/schedule/instalments/{instalmentId:guid}",
+            (
+                int id,
+                Guid instalmentId,
+                ChangeInstalmentCommand command,
+                ScheduleChanges changes,
+                CancellationToken ct
+            ) => changes.ChangeInstalmentAsync(id, instalmentId, command, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/schedule/instalments/{instalmentId:guid}/cancel",
+            (int id, Guid instalmentId, ScheduleChanges changes, CancellationToken ct) =>
+                changes.CancelInstalmentAsync(id, instalmentId, ct)
         );
 
         var payments = api.MapGroup("/payments").WithTags("Payments");

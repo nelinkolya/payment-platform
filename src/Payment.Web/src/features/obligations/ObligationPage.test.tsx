@@ -1,0 +1,214 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { Route, Routes } from 'react-router'
+import { describe, expect, it } from 'vitest'
+import { renderInApp } from '../../test/render'
+import { obligation, server } from '../../test/server'
+import type { Instalment, Schedule } from '../schedules/api'
+import { ObligationPage } from './ObligationPage'
+
+function instalment(sequence: number, overrides: Partial<Instalment> = {}): Instalment {
+  return {
+    id: `inst-${sequence}`,
+    sequence,
+    nominalDate: `2027-0${sequence}-15`,
+    dueDate: `2027-0${sequence}-15`,
+    amount: 250,
+    status: 'Planned',
+    updatedBy: null,
+    updatedAt: '2026-12-01T15:00:00Z',
+    ...overrides,
+  }
+}
+
+function makeSchedule(instalments: Instalment[], overrides: Partial<Schedule> = {}): Schedule {
+  const planned = instalments
+    .filter((i) => i.status === 'Planned')
+    .reduce((sum, i) => sum + i.amount, 0)
+  return {
+    id: 'sched-1',
+    obligationId: 1,
+    createdBy: 'alice',
+    createdAt: '2026-12-01T15:00:00Z',
+    outstandingAmount: 1000,
+    plannedAmount: planned,
+    unscheduledAmount: 1000 - planned,
+    currency: 'USD',
+    instalments,
+    ...overrides,
+  }
+}
+
+const fourOf250 = () => [1, 2, 3, 4].map((n) => instalment(n))
+
+function renderPage(schedule: Schedule | null) {
+  server.use(
+    http.get('/api/obligations/1', () => HttpResponse.json(obligation)),
+    http.get('/api/obligations/1/schedule', () =>
+      schedule
+        ? HttpResponse.json(schedule)
+        : HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
+    ),
+  )
+  const user = userEvent.setup()
+  renderInApp(
+    <Routes>
+      <Route path="/obligations/:id" element={<ObligationPage />} />
+    </Routes>,
+    { url: '/obligations/1' },
+  )
+  return user
+}
+
+async function fillCreateForm(count: string, firstDate: string) {
+  const form = await screen.findByRole('form', { name: 'Create schedule' })
+  const countInput = within(form).getByLabelText('Instalments')
+  fireEvent.change(countInput, { target: { value: count } })
+  fireEvent.change(within(form).getByLabelText('First due date'), { target: { value: firstDate } })
+  return form
+}
+
+describe('Obligation page: payment schedule', () => {
+  it('offers to create a schedule and sends it with an idempotency key', async () => {
+    const requests: { key: string | null; body: unknown }[] = []
+    server.use(
+      http.post('/api/obligations/1/schedule', async ({ request }) => {
+        requests.push({ key: request.headers.get('Idempotency-Key'), body: await request.json() })
+        return HttpResponse.json(
+          makeSchedule([
+            instalment(1),
+            instalment(2, { nominalDate: '2027-02-15', dueDate: '2027-02-16' }),
+            instalment(3),
+            instalment(4),
+          ]),
+          { status: 201 },
+        )
+      }),
+    )
+    const user = renderPage(null)
+
+    const form = await fillCreateForm('4', '2027-01-15')
+    await user.click(within(form).getByRole('button', { name: 'Create schedule' }))
+
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    expect(requests).toEqual([
+      { key: expect.any(String), body: { instalmentCount: 4, firstDueDate: '2027-01-15' } },
+    ])
+    expect(within(table).getAllByRole('row')).toHaveLength(5)
+    // A date moved off a holiday shows where it came from.
+    expect(within(table).getByText(/from Mon, Feb 15, 2027/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Schedule totals')).toHaveTextContent('Planned$1,000.00')
+  })
+
+  it('after an unknown outcome, retries the same request with the same key', async () => {
+    const keys: (string | null)[] = []
+    let fail = true
+    server.use(
+      http.post('/api/obligations/1/schedule', ({ request }) => {
+        keys.push(request.headers.get('Idempotency-Key'))
+        if (fail) return HttpResponse.json({ status: 503 }, { status: 503 })
+        return HttpResponse.json(makeSchedule(fourOf250()), { status: 201 })
+      }),
+    )
+    const user = renderPage(null)
+    const form = await fillCreateForm('4', '2027-01-15')
+    await user.click(within(form).getByRole('button', { name: 'Create schedule' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/do not know yet/)
+    expect(within(form).getByLabelText('Instalments')).toBeDisabled()
+
+    fail = false
+    await user.click(within(form).getByRole('button', { name: 'Retry' }))
+
+    await screen.findByRole('table', { name: 'Instalments' })
+    expect(keys.length).toBeGreaterThanOrEqual(3) // two failed attempts (one automatic retry), then success
+    expect(new Set(keys).size).toBe(1)
+  })
+
+  it('shows a refused date next to the date field', async () => {
+    server.use(
+      http.post('/api/obligations/1/schedule', () =>
+        HttpResponse.json(
+          { status: 400, code: 'invalid_due_date', detail: 'The date must be after today.' },
+          { status: 400 },
+        ),
+      ),
+    )
+    const user = renderPage(null)
+    const form = await fillCreateForm('4', '2026-12-01')
+    await user.click(within(form).getByRole('button', { name: 'Create schedule' }))
+
+    expect(await within(form).findByText('The date must be after today.')).toBeInTheDocument()
+    expect(within(form).getByLabelText('First due date')).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('edits an instalment and maps a server refusal onto the field', async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.put('/api/obligations/1/schedule/instalments/inst-2', async ({ request }) => {
+        const body = (await request.json()) as { dueDate: string; amount: number }
+        bodies.push(body)
+        if (body.dueDate === '2027-02-20')
+          return HttpResponse.json(
+            { status: 400, code: 'not_a_business_day', detail: '2027-02-20 is a weekend.' },
+            { status: 400 },
+          )
+        return HttpResponse.json(
+          makeSchedule([
+            instalment(1),
+            instalment(2, {
+              dueDate: body.dueDate,
+              nominalDate: body.dueDate,
+              amount: body.amount,
+              updatedBy: 'alice',
+            }),
+            instalment(3),
+            instalment(4),
+          ]),
+        )
+      }),
+    )
+    const user = renderPage(makeSchedule(fourOf250()))
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2027-02-20' } })
+    await user.clear(within(dialog).getByLabelText('Amount (USD)'))
+    await user.type(within(dialog).getByLabelText('Amount (USD)'), '100.50')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByText('2027-02-20 is a weekend.')).toBeInTheDocument()
+
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2027-02-19' } })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(bodies.at(-1)).toEqual({ dueDate: '2027-02-19', amount: 100.5 })
+    const row = within(table).getAllByRole('row')[2]
+    expect(row).toHaveTextContent('$100.50')
+    expect(row).toHaveTextContent('alice')
+  })
+
+  it('cancels an instalment; a cancelled one has no actions', async () => {
+    server.use(
+      http.post('/api/obligations/1/schedule/instalments/inst-1/cancel', () =>
+        HttpResponse.json(
+          makeSchedule([
+            instalment(1, { status: 'Cancelled', updatedBy: 'alice' }),
+            ...fourOf250().slice(1),
+          ]),
+        ),
+      ),
+    )
+    const user = renderPage(makeSchedule(fourOf250()))
+
+    await user.click(await screen.findByRole('button', { name: 'Cancel instalment 1' }))
+
+    const row = (await screen.findByText('Cancelled')).closest('tr')!
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Schedule totals')).toHaveTextContent('Not scheduled$250.00')
+  })
+})

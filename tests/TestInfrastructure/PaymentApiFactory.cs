@@ -14,7 +14,8 @@ namespace Payment.TestInfrastructure;
 public sealed class PaymentApiFactory(
     string paymentsConnectionString,
     bool migrateOnStartup = true,
-    IReadOnlyDictionary<string, string?>? settings = null
+    IReadOnlyDictionary<string, string?>? settings = null,
+    TimeProvider? time = null
 ) : WebApplicationFactory<Program>
 {
     public FakePaymentProvider Provider { get; } = new();
@@ -42,6 +43,11 @@ public sealed class PaymentApiFactory(
             services.AddSingleton<IPaymentProviderClient>(Provider);
             services.ConfigureDbContext<PaymentsDbContext>(options => options.AddInterceptors(Commands));
             services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
+            if (time is not null)
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(time);
+            }
         });
     }
 }

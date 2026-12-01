@@ -1,4 +1,6 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router'
+import { ObligationPage } from './features/obligations/ObligationPage'
+import { ObligationsPage } from './features/obligations/ObligationsPage'
 import { PaymentsPage } from './features/payments/PaymentsPage'
 import { SimulationPage } from './features/simulation/SimulationPage'
 import { ApiStatus } from './features/system/ApiStatus'
@@ -14,6 +16,7 @@ export default function App() {
         <h1>Payment Platform</h1>
         <nav className="app-nav">
           <NavLink to="/payments">Payments</NavLink>
+          <NavLink to="/obligations">Obligations</NavLink>
           <NavLink to="/simulation">Provider simulation</NavLink>
         </nav>
         <IdentitySwitcher />
@@ -23,6 +26,8 @@ export default function App() {
         {hasIdentity ? (
           <Routes>
             <Route path="/payments" element={<PaymentsPage />} />
+            <Route path="/obligations" element={<ObligationsPage />} />
+            <Route path="/obligations/:id" element={<ObligationPage />} />
             <Route path="/simulation" element={<SimulationPage />} />
             <Route path="*" element={<Navigate to="/payments" replace />} />
           </Routes>

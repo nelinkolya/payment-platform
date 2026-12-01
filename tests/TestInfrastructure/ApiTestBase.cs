@@ -6,8 +6,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Payments;
 using Payment.Application.Persistence;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 using Payment.Domain;
 using Payment.Domain.Obligations;
+using Payment.Domain.Schedules;
 
 namespace Payment.TestInfrastructure;
 
@@ -34,13 +36,16 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
     /// <summary>Extra configuration for the API host of this test class.</summary>
     protected virtual IReadOnlyDictionary<string, string?>? Settings => null;
 
+    /// <summary>The host's clock; null keeps the real one. A fixed clock makes business dates deterministic.</summary>
+    protected virtual TimeProvider? Time => null;
+
     protected FakePaymentProvider Provider => Factory.Provider;
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public ValueTask InitializeAsync()
     {
-        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name), settings: Settings);
+        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name), settings: Settings, time: Time);
         _ = Factory.Server; // start the host now: applies migrations
         return ValueTask.CompletedTask;
     }
@@ -246,6 +251,87 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
             },
             Ct
         );
+    }
+
+    /// <summary>A schedule created over HTTP (201) with a fresh key.</summary>
+    protected async Task<ScheduleDetails> CreateScheduleAsync(int obligationId, int count, DateOnly firstDueDate)
+    {
+        using var response = await PostScheduleAsync(obligationId, count, firstDueDate);
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+        return await ReadScheduleResponseAsync(response);
+    }
+
+    /// <summary>POST /api/obligations/{id}/schedule; a fresh Idempotency-Key unless one is given.</summary>
+    protected async Task<HttpResponseMessage> PostScheduleAsync(
+        int obligationId,
+        int count,
+        DateOnly firstDueDate,
+        string? key = null,
+        bool sendKey = true,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/obligations/{obligationId}/schedule")
+        {
+            Content = JsonContent.Create(new { instalmentCount = count, firstDueDate }),
+        };
+        if (sendKey)
+        {
+            request.Headers.Add("Idempotency-Key", key ?? Guid.NewGuid().ToString());
+        }
+
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    protected async Task<HttpResponseMessage> PutInstalmentAsync(
+        int obligationId,
+        Guid instalmentId,
+        DateOnly dueDate,
+        decimal amount,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        return await (client ?? own!).PutAsJsonAsync(
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}",
+            new { dueDate, amount },
+            Ct
+        );
+    }
+
+    protected async Task<HttpResponseMessage> CancelInstalmentAsync(
+        int obligationId,
+        Guid instalmentId,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        return await (client ?? own!).PostAsync(
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}/cancel",
+            content: null,
+            Ct
+        );
+    }
+
+    protected static async Task<ScheduleDetails> ReadScheduleResponseAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<ScheduleDetails>(Json, Ct))!;
+
+    protected async Task<PaymentSchedule> ReadScheduleAsync(int obligationId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        return await db
+            .PaymentSchedules.AsNoTracking()
+            .Include(s => s.Instalments)
+            .SingleAsync(s => s.ObligationId == obligationId, Ct);
+    }
+
+    protected async Task<int> ScheduleCountAsync(int obligationId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        return await db.PaymentSchedules.CountAsync(s => s.ObligationId == obligationId, Ct);
     }
 
     protected static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)

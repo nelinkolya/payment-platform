@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201181114_ListIndexes";
+    public override string LastMigrationId => "20261201194642_PaymentSchedules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -249,6 +249,573 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NextCheckAt");
 
                 b.ToTable("RefundReconciliationChecks");
+            });
+
+        modelBuilder.Entity("Payment.Domain.Calendar.BankHoliday", b =>
+            {
+                b.Property<DateOnly>("Date")
+                    .HasColumnType("date");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.HasKey("Date");
+
+                b.ToTable("BankHolidays");
+
+                b.HasData(
+                    new
+                    {
+                        Date = new DateOnly(2026, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 1, 19),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 2, 16),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 5, 25),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 9, 7),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 10, 12),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 11, 26),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2026, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 1, 18),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 2, 15),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 5, 31),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 7, 5),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 9, 6),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 10, 11),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 11, 25),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2027, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 1, 17),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 2, 21),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 5, 29),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 9, 4),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 10, 9),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 11, 23),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2028, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 1, 15),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 2, 19),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 5, 28),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 9, 3),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 10, 8),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 11, 12),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 11, 22),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2029, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 1, 21),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 2, 18),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 5, 27),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 9, 2),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 10, 14),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 11, 28),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2030, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 1, 20),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 2, 17),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 5, 26),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 9, 1),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 10, 13),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 11, 27),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2031, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 1, 19),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 2, 16),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 5, 31),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 7, 5),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 9, 6),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 10, 11),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 11, 25),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2032, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 1, 17),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 2, 21),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 5, 30),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 6, 20),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 9, 5),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 10, 10),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 11, 24),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2033, 12, 26),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 1, 2),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 1, 16),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 2, 20),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 5, 29),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 9, 4),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 10, 9),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 11, 11),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 11, 23),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2034, 12, 25),
+                        Name = "Christmas Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 1, 1),
+                        Name = "New Year's Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 1, 15),
+                        Name = "Birthday of Martin Luther King, Jr."
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 2, 19),
+                        Name = "Washington's Birthday"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 5, 28),
+                        Name = "Memorial Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 6, 19),
+                        Name = "Juneteenth National Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 7, 4),
+                        Name = "Independence Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 9, 3),
+                        Name = "Labor Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 10, 8),
+                        Name = "Columbus Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 11, 12),
+                        Name = "Veterans Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 11, 22),
+                        Name = "Thanksgiving Day"
+                    },
+                    new
+                    {
+                        Date = new DateOnly(2035, 12, 25),
+                        Name = "Christmas Day"
+                    });
             });
 
         modelBuilder.Entity("Payment.Domain.Customers.Customer", b =>
@@ -694,6 +1261,78 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("Refunds");
             });
 
+        modelBuilder.Entity("Payment.Domain.Schedules.PaymentSchedule", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int>("CreatedByOperatorId")
+                    .HasColumnType("int");
+
+                b.Property<int>("ObligationId")
+                    .HasColumnType("int");
+
+                b.Property<int>("PartnerId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedByOperatorId");
+
+                b.HasIndex("ObligationId")
+                    .IsUnique();
+
+                b.ToTable("PaymentSchedules");
+            });
+
+        modelBuilder.Entity("Payment.Domain.Schedules.ScheduledInstalment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(19, 2)
+                    .HasColumnType("decimal(19,2)");
+
+                b.Property<DateOnly>("DueDate")
+                    .HasColumnType("date");
+
+                b.Property<DateOnly>("NominalDate")
+                    .HasColumnType("date");
+
+                b.Property<Guid>("ScheduleId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Sequence")
+                    .HasColumnType("int");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<int?>("UpdatedByOperatorId")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UpdatedByOperatorId");
+
+                b.HasIndex("ScheduleId", "Sequence")
+                    .IsUnique();
+
+                b.ToTable("ScheduledInstalments", t =>
+                    {
+                        t.HasCheckConstraint("CK_ScheduledInstalments_Amount_Positive", "[Amount] > 0");
+                    });
+            });
+
         modelBuilder.Entity("Payment.Application.Idempotency.IdempotencyRecord", b =>
             {
                 b.HasOne("Payment.Domain.Partners.Partner", null)
@@ -840,6 +1479,40 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("PaymentId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Domain.Schedules.PaymentSchedule", b =>
+            {
+                b.HasOne("Payment.Domain.Partners.Operator", null)
+                    .WithMany()
+                    .HasForeignKey("CreatedByOperatorId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Obligations.Obligation", null)
+                    .WithMany()
+                    .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Payment.Domain.Schedules.ScheduledInstalment", b =>
+            {
+                b.HasOne("Payment.Domain.Schedules.PaymentSchedule", null)
+                    .WithMany("Instalments")
+                    .HasForeignKey("ScheduleId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Operator", null)
+                    .WithMany()
+                    .HasForeignKey("UpdatedByOperatorId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+        modelBuilder.Entity("Payment.Domain.Schedules.PaymentSchedule", b =>
+            {
+                b.Navigation("Instalments");
             });
 #pragma warning restore 612, 618
     }

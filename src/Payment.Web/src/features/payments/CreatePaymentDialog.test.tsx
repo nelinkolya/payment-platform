@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/render'
 import { makePayment, paged, server } from '../../test/server'
+import { obligationKeys } from '../obligations/api'
 import { PaymentsPage } from './PaymentsPage'
 
 async function openDialog() {
@@ -103,7 +104,7 @@ describe('CreatePaymentDialog', () => {
       }),
     )
     const user = userEvent.setup()
-    renderInApp(<PaymentsPage />, { url: '/payments?status=Failed' })
+    const { queryClient } = renderInApp(<PaymentsPage />, { url: '/payments?status=Failed' })
     await screen.findByText('John Carter')
     await user.click(screen.getByRole('button', { name: 'New payment' }))
     await screen.findByRole('option', { name: /LN-1001/ })
@@ -111,11 +112,16 @@ describe('CreatePaymentDialog', () => {
     await fill(user, '10.13')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     const listCallsAfterCreate = listCalls
+    // Fresh again after the create's own invalidation, so the next invalidation is the settled payment's.
+    const obligationsKey = obligationKeys.active('acme')
+    queryClient.setQueryData(obligationsKey, queryClient.getQueryData(obligationsKey))
 
     // The filtered list has no in-flight rows, so only the tracker keeps polling; once the payment is
     // final the list is refreshed again.
     await waitFor(() => expect(detailCalls).toBeGreaterThanOrEqual(2), { timeout: 6000 })
     await waitFor(() => expect(listCalls).toBeGreaterThan(listCallsAfterCreate))
+    // A final payment changes the obligation (balance, schedule trimmed by a success): refreshed too.
+    expect(queryClient.getQueryState(obligationsKey)?.isInvalidated).toBe(true)
   })
 
   it('shows the server conflict under the amount field', async () => {

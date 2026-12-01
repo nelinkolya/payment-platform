@@ -37,6 +37,20 @@ internal sealed partial class ApplicationExceptionHandler(
     ILogger<ApplicationExceptionHandler> logger
 ) : IExceptionHandler
 {
+    /// <summary>
+    /// Domain rules about the request's own values (an amount, a date) rather than the resource's state: 400,
+    /// not 409 (spec §8).
+    /// </summary>
+    private static readonly HashSet<string> BadRequestCodes =
+    [
+        "invalid_amount",
+        "invalid_due_date",
+        "not_a_business_day",
+        "invalid_instalment_count",
+        "instalment_too_small",
+        "calendar_not_available",
+    ];
+
     /// <summary>nginx's "client closed request": nobody is waiting for this response.</summary>
     public const int ClientClosedRequest = 499;
 
@@ -97,9 +111,9 @@ internal sealed partial class ApplicationExceptionHandler(
                 operatorRequired.Message,
                 "operator_required"
             ),
-            DomainException { Code: "invalid_amount" } domain => Problem(
+            DomainException domain when BadRequestCodes.Contains(domain.Code) => Problem(
                 StatusCodes.Status400BadRequest,
-                "Invalid amount",
+                "Bad request",
                 domain.Message,
                 domain.Code
             ),
