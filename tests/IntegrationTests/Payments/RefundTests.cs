@@ -39,7 +39,9 @@ public sealed class RefundTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         Assert.Equal(RefundStatus.Processing, refund.Status); // accepted by the provider
         Assert.Equal(1000m, refund.Amount);
         Assert.Equal("alice", refund.CreatedBy);
-        var submitted = Assert.Single(Provider.RefundSubmissions);
+        // This refund's submission only: the database is shared, so a host's outbox worker may also submit a
+        // message another test deliberately left due.
+        var submitted = Assert.Single(Provider.RefundSubmissions, s => s.RefundId == refund.Id);
         Assert.Equal(FakePaymentProvider.ProviderIdFor(payment.Id), submitted.ProviderPaymentId);
 
         using (var webhook = await SendRefundWebhookAsync(refund.Id, payment.Id))
