@@ -7,6 +7,9 @@
     <Project Path="src/Payment.Infrastructure/Payment.Infrastructure.csproj" />
     <Project Path="src/Payment.ServiceDefaults/Payment.ServiceDefaults.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Payment.LargeDataset/Payment.LargeDataset.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ConcurrencyTests/Payment.ConcurrencyTests.csproj" />
     <Project Path="tests/IntegrationTests/Payment.IntegrationTests.csproj" />

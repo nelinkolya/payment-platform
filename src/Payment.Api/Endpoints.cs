@@ -59,6 +59,19 @@ internal static class Endpoints
             ) => queries.ListAsync(new ListPaymentsQuery(status, page, pageSize, search), ct)
         );
         payments.MapGet("/stats", (PaymentQueries queries, CancellationToken ct) => queries.GetStatsAsync(ct));
+
+        // Keyset pagination for long, scrolled lists (ADR 0012): { items, nextCursor }, no total.
+        payments.MapGet(
+            "/scroll",
+            (
+                PaymentStatus? status,
+                string? search,
+                string? cursor,
+                int? pageSize,
+                PaymentQueries queries,
+                CancellationToken ct
+            ) => queries.ScrollAsync(new ScrollPaymentsQuery(status, search, cursor, pageSize), ct)
+        );
         payments
             .MapGet("/{id:guid}", (Guid id, PaymentQueries queries, CancellationToken ct) => queries.GetAsync(id, ct))
             .WithName("GetPayment");

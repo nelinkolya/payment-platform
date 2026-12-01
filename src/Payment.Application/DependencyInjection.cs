@@ -19,6 +19,7 @@ public static class DependencyInjection
         services.AddScoped<PaymentSubmission>();
         services.Configure<ReconciliationOptions>(configuration.GetSection(ReconciliationOptions.SectionName));
         services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));
+        services.Configure<SearchOptions>(configuration.GetSection(SearchOptions.SectionName));
         services.AddScoped<PaymentReconciliation>();
         services.AddScoped<RefundReconciliation>();
         services.AddScoped<RefundCompletion>();

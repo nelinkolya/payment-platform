@@ -73,9 +73,10 @@
   - Платіж лишається `Succeeded`. Успішний refund: `Outstanding += a`, `PaidOff → Active`, ledger `RefundCompensation`.
   - `POST /api/payments/{id}/refund` вимагає `Idempotency-Key`.
 - **Пошук платежів (фаза 5a):** `GET /api/payments?search=`, до 100 символів (більше → 400 `validation_failed`).
-  - Номер транзакції (наш id платежу або id провайдера) збігається точно.
+  - Номер транзакції (наш id платежу або id провайдера) збігається точно. Номером вважається GUID: id провайдера в mock provider — GUID. Інший формат шукався б як ім'я.
   - Будь-що інше шукається як фрагмент імені клієнта без урахування регістру; `%`, `_`, `[` трактуються буквально.
   - Пошук поєднується з фільтром статусу і завжди обмежений партнером.
+- **Довгий список (фаза 5b, ADR 0012):** `GET /api/payments/scroll?cursor=&pageSize=&status=&search=` → `{ items, nextCursor }`, від найновіших; без загальної кількості. Курсор непрозорий, зіпсований → 400 `validation_failed`.
 - **Статистика (фаза 5a):** `GET /api/payments/stats` по партнеру:
   - **Collected** — сума `Succeeded`-платежів мінус сума `Succeeded`-refund-ів;
   - **Pending** — `Reserved`, `Processing`, `Unknown`;

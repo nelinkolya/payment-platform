@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
@@ -101,12 +101,62 @@ export const paymentKeys = {
   details: (partner: string) => [...paymentKeys.all(partner), 'detail'] as const,
   detail: (partner: string, id: string) => [...paymentKeys.details(partner), id] as const,
   stats: (partner: string) => [...paymentKeys.all(partner), 'stats'] as const,
+  scrolls: (partner: string) => [...paymentKeys.all(partner), 'scroll'] as const,
+  scroll: (partner: string, filters: ScrollFilters) =>
+    [...paymentKeys.scrolls(partner), filters] as const,
+}
+
+/** The scrolled list's filters: no page number, the position is the cursor (ADR 0012). */
+export interface ScrollFilters {
+  status: PaymentStatus | undefined
+  search: string | undefined
+}
+
+/** One slice of GET /api/payments/scroll. */
+export interface CursorPage<T> {
+  items: T[]
+  nextCursor: string | null
+}
+
+export const SCROLL_SLICE_SIZE = 100
+
+/**
+ * Keyset pagination as an infinite query: each slice asks for "the next 100 after this cursor", which costs the
+ * same at row 500 000 as at row 0 (docs/scenarios/large-lists.md). Not polled: refetching an infinite query
+ * refetches every loaded slice; live updates of long lists come with SignalR (phase 6).
+ */
+export function usePaymentScroll(filters: ScrollFilters) {
+  const partner = useIdentityStore((s) => s.identity?.partner)
+  return useInfiniteQuery({
+    queryKey: paymentKeys.scroll(partner ?? '', filters),
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ pageSize: String(SCROLL_SLICE_SIZE) })
+      if (filters.status) params.set('status', filters.status)
+      if (filters.search) params.set('search', filters.search)
+      if (pageParam) params.set('cursor', pageParam)
+      return apiRequest<CursorPage<Payment>>(`/api/payments/scroll?${params}`, { signal })
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: partner !== undefined,
+    // Refocusing the tab would refetch every loaded slice, one after another (50 requests after 5 000 rows).
+    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 6).
+    refetchOnWindowFocus: false,
+  })
+}
+
+/**
+ * After our own change (a new payment, a refund, a payment that became final) the scrolled list restarts from
+ * its first slice: one request, instead of refetching every slice loaded so far.
+ */
+function resetScrolls(queryClient: ReturnType<typeof useQueryClient>, partner: string) {
+  return queryClient.resetQueries({ queryKey: paymentKeys.scrolls(partner) })
 }
 
 /** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 6). */
 export const IN_FLIGHT_POLL_MS = 2000
 
-export function usePayments(filters: PaymentFilters) {
+export function usePayments(filters: PaymentFilters, enabled = true) {
   const partner = useIdentityStore((s) => s.identity?.partner)
   return useQuery({
     queryKey: paymentKeys.list(partner ?? '', filters),
@@ -121,7 +171,7 @@ export function usePayments(filters: PaymentFilters) {
       // page unmounted): the server then cancels the SQL query too (ADR 0011).
       return apiRequest<Paged<Payment>>(`/api/payments?${params}`, { signal })
     },
-    enabled: partner !== undefined,
+    enabled: enabled && partner !== undefined,
     // Keep showing the current page while the next page or filter loads, instead of flashing a
     // spinner — but only for the same partner. Showing another partner's rows, even briefly, is a leak.
     placeholderData: (previous, previousQuery) =>
@@ -131,7 +181,13 @@ export function usePayments(filters: PaymentFilters) {
   })
 }
 
-/** Totals for the stats row; polled while anything is still in flight, like the list. */
+/**
+ * The stats row polls less often than the list: its GROUP BY reads every partner row's index entry, and an
+ * Unknown payment can stay pending until reconciliation (docs/scenarios/large-lists.md).
+ */
+export const STATS_POLL_MS = 10_000
+
+/** Totals for the stats row; polled while anything is still in flight. */
 export function usePaymentStats() {
   const partner = useIdentityStore((s) => s.identity?.partner)
   return useQuery({
@@ -141,7 +197,7 @@ export function usePaymentStats() {
     refetchInterval: (query) =>
       query.state.data &&
       (query.state.data.pendingCount > 0 || query.state.data.refundsInFlight > 0)
-        ? IN_FLIGHT_POLL_MS
+        ? STATS_POLL_MS
         : false,
   })
 }
@@ -192,6 +248,7 @@ export function useCreatePayment() {
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
+        resetScrolls(queryClient, partner),
       ])
     },
   })
@@ -223,6 +280,7 @@ export function useRequestRefund() {
         queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.detail(partner, refund.paymentId) }),
         queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) }),
+        resetScrolls(queryClient, partner),
         queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) }),
       ])
     },
@@ -274,6 +332,7 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
     if (!final || !partner) return
     void queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) })
     void queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) })
+    void resetScrolls(queryClient, partner)
     onFinal()
   }, [final, partner, queryClient, onFinal])
 }

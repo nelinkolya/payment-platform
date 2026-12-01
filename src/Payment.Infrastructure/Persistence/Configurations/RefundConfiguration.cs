@@ -38,6 +38,7 @@ internal sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
             .HasFilter("[Status] <> N'Failed'")
             .HasDatabaseName(OneActiveRefundPerPayment);
         builder.HasIndex(r => new { r.Status, r.UpdatedAt }); // reconciliation candidates
+        builder.HasIndex(r => new { r.PartnerId, r.Status }).IncludeProperties(r => r.Amount); // the stats row
         // A payment's latest refund (shown on every payments list row): the filtered index above cannot serve it.
         builder.HasIndex(r => new { r.PaymentId, r.CreatedAt });
     }

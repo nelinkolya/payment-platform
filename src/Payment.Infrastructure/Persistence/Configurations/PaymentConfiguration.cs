@@ -35,12 +35,18 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<CustomerPa
                 p.Id,
             })
             .IsDescending(false, true, true);
-        builder.HasIndex(p => new
-        {
-            p.PartnerId,
-            p.Status,
-            p.CreatedAt,
-        });
+        // The list filtered by status (keyset: the clustered key Id rides along as the tie-breaker), and the
+        // stats row's GROUP BY Status with SUM(Amount) without touching the table (docs/scenarios/large-lists.md).
+        builder
+            .HasIndex(p => new
+            {
+                p.PartnerId,
+                p.Status,
+                p.CreatedAt,
+            })
+            .IncludeProperties(p => p.Amount);
+        // Search by the provider's transaction number: a seek, not a scan of the partner's payments.
+        builder.HasIndex(p => new { p.PartnerId, p.ProviderPaymentId }).HasFilter("[ProviderPaymentId] IS NOT NULL");
         builder.HasIndex(p => p.ObligationId);
     }
 }

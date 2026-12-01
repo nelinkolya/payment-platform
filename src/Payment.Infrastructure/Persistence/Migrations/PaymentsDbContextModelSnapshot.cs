@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201164344_Refunds";
+    public override string LastMigrationId => "20261201181114_ListIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -612,10 +612,15 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("ObligationId");
 
+                b.HasIndex("PartnerId", "ProviderPaymentId")
+                    .HasFilter("[ProviderPaymentId] IS NOT NULL");
+
                 b.HasIndex("PartnerId", "CreatedAt", "Id")
                     .IsDescending(false, true, true);
 
-                b.HasIndex("PartnerId", "Status", "CreatedAt");
+                var index = b.HasIndex("PartnerId", "Status", "CreatedAt");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Amount" });
 
                 b.ToTable("Payments");
             });
@@ -673,12 +678,14 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("ObligationId");
 
-                b.HasIndex("PartnerId");
-
                 b.HasIndex("PaymentId")
                     .IsUnique()
                     .HasDatabaseName("UX_Refunds_Payment_Active")
                     .HasFilter("[Status] <> N'Failed'");
+
+                var index = b.HasIndex("PartnerId", "Status");
+
+                SqlServerIndexBuilderExtensions.IncludeProperties(index, new[] { "Amount" });
 
                 b.HasIndex("PaymentId", "CreatedAt");
 
