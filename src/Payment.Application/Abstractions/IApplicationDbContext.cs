@@ -9,6 +9,7 @@ using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Application.Abstractions;
 
@@ -34,6 +35,10 @@ public interface IApplicationDbContext
     DbSet<ReconciliationCheck> ReconciliationChecks { get; }
 
     DbSet<LedgerEntry> LedgerEntries { get; }
+
+    DbSet<Refund> Refunds { get; }
+
+    DbSet<RefundReconciliationCheck> RefundReconciliationChecks { get; }
 
     ChangeTracker ChangeTracker { get; }
 

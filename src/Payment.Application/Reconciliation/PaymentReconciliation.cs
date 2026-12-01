@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
+using Payment.Application.Common;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
 using Payment.Domain.Payments;
 
@@ -96,11 +98,42 @@ public sealed class ReconciliationCheck
         Checks = name == LastOutcome ? Checks + 1 : 1;
         LastCheckedAt = now;
         LastOutcome = name;
+        NextCheckAt = now + Backoff(outcome, Checks, baseDelay, maxDelay);
+    }
 
+    /// <summary>The delay before the next check, shared by payment and refund checks.</summary>
+    public static TimeSpan Backoff(ReconciliationOutcome outcome, int checks, TimeSpan baseDelay, TimeSpan maxDelay)
+    {
         // In double: base × 2^n would overflow long for a large base delay.
-        var growth = outcome == ReconciliationOutcome.ProviderUnavailable ? 1d : Math.Pow(2, Math.Min(Checks - 1, 30));
-        var ticks = Math.Min(baseDelay.Ticks * growth, maxDelay.Ticks);
-        NextCheckAt = now + TimeSpan.FromTicks((long)ticks);
+        var growth = outcome == ReconciliationOutcome.ProviderUnavailable ? 1d : Math.Pow(2, Math.Min(checks - 1, 30));
+        return TimeSpan.FromTicks((long)Math.Min(baseDelay.Ticks * growth, maxDelay.Ticks));
+    }
+}
+
+/// <summary>The same as <see cref="ReconciliationCheck"/>, for a refund (ADR 0009).</summary>
+public sealed class RefundReconciliationCheck
+{
+    private RefundReconciliationCheck() { }
+
+    public RefundReconciliationCheck(Guid refundId) => RefundId = refundId;
+
+    public Guid RefundId { get; private set; }
+
+    public int Checks { get; private set; }
+
+    public DateTimeOffset LastCheckedAt { get; private set; }
+
+    public DateTimeOffset NextCheckAt { get; private set; }
+
+    public string LastOutcome { get; private set; } = null!;
+
+    public void Record(ReconciliationOutcome outcome, DateTimeOffset now, TimeSpan baseDelay, TimeSpan maxDelay)
+    {
+        var name = outcome.ToString();
+        Checks = name == LastOutcome ? Checks + 1 : 1;
+        LastCheckedAt = now;
+        LastOutcome = name;
+        NextCheckAt = now + ReconciliationCheck.Backoff(outcome, Checks, baseDelay, maxDelay);
     }
 }
 
@@ -150,6 +183,14 @@ public sealed partial class PaymentReconciliation(
     /// <summary>Checks one payment with the provider and records when to look at it again.</summary>
     public async Task<ReconciliationOutcome> ReconcileAsync(Guid paymentId, CancellationToken cancellationToken)
     {
+        // Part of the payment's own trace (the request that created it), linked to this reconciliation run.
+        var traceParent = await db
+            .OutboxMessages.Where(m => m.PaymentId == paymentId && m.Type == OutboxMessage.SubmitPayment)
+            .Select(m => m.TraceParent)
+            .FirstOrDefaultAsync(cancellationToken);
+        using var activity = PaymentTelemetry.StartContinuation("reconcile payment", traceParent);
+        activity?.SetTag("payment.id", paymentId);
+
         ReconciliationOutcome outcome;
         try
         {
@@ -163,6 +204,7 @@ public sealed partial class PaymentReconciliation(
         }
 
         await RecordAsync(paymentId, outcome, cancellationToken);
+        activity?.SetTag("reconciliation.outcome", outcome.ToString());
         return outcome;
     }
 
@@ -249,7 +291,7 @@ public sealed partial class PaymentReconciliation(
         // 1. The outbox first: a dispatcher marks its message processed only after it moved the payment.
         var messages = await db
             .OutboxMessages.AsNoTracking()
-            .Where(m => m.PaymentId == paymentId)
+            .Where(m => m.PaymentId == paymentId && m.Type == OutboxMessage.SubmitPayment)
             .Select(m => new { m.ProcessedAt })
             .ToListAsync(cancellationToken);
         // 2. Then the payment.

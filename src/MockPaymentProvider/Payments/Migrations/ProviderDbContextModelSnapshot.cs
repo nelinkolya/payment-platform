@@ -16,7 +16,7 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261130203043_ProviderIdempotency";
+    public override string LastMigrationId => "20261201162446_ProviderTraceContext";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -68,6 +68,11 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(20)
                     .HasColumnType("nvarchar(20)");
 
+                b.Property<string>("TraceParent")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
                 b.Property<DateTimeOffset?>("WebhookDeliveredAt")
                     .HasColumnType("datetimeoffset");
 
@@ -82,6 +87,79 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Status");
 
                 b.ToTable("Payments");
+            });
+
+        modelBuilder.Entity("MockPaymentProvider.Payments.ProviderRefund", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(19, 2)
+                    .HasColumnType("decimal(19,2)");
+
+                b.Property<DateTimeOffset?>("CompletedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(3)
+                    .IsUnicode(false)
+                    .HasColumnType("char(3)")
+                    .IsFixedLength();
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<string>("MerchantReference")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<Guid>("PaymentId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.Property<string>("TraceParent")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<DateTimeOffset?>("WebhookDeliveredAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                b.HasIndex("MerchantReference");
+
+                b.HasIndex("PaymentId")
+                    .IsUnique();
+
+                b.HasIndex("Status");
+
+                b.ToTable("Refunds");
+            });
+
+        modelBuilder.Entity("MockPaymentProvider.Payments.ProviderRefund", b =>
+            {
+                b.HasOne("MockPaymentProvider.Payments.ProviderPayment", null)
+                    .WithMany()
+                    .HasForeignKey("PaymentId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 #pragma warning restore 612, 618
     }

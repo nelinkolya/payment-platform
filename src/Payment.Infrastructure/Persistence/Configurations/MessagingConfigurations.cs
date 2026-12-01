@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Payment.Application.Messaging;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Infrastructure.Persistence.Configurations;
 
@@ -13,6 +14,8 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
         builder.Property(m => m.Type).HasMaxLength(50).IsUnicode(false).IsRequired();
         builder.Property(m => m.LastError).HasMaxLength(OutboxMessage.MaxErrorLength);
         builder.HasOne<CustomerPayment>().WithMany().HasForeignKey(m => m.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Refund>().WithMany().HasForeignKey(m => m.RefundId).OnDelete(DeleteBehavior.Restrict);
+        builder.Property(m => m.TraceParent).HasMaxLength(100).IsUnicode(false);
 
         // The worker's query: unprocessed messages that are due. Filtered, so processed rows cost nothing.
         builder
@@ -20,6 +23,7 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
             .HasFilter("[ProcessedAt] IS NULL")
             .HasDatabaseName("IX_OutboxMessages_Due");
         builder.HasIndex(m => m.PaymentId);
+        builder.HasIndex(m => m.RefundId).HasFilter("[RefundId] IS NOT NULL");
         // Cleanup deletes processed messages by age: without this every batch would scan the table.
         builder
             .HasIndex(m => m.ProcessedAt)

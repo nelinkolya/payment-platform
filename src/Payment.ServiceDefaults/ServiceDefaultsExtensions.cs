@@ -17,6 +17,9 @@ public static class ServiceDefaultsExtensions
     /// <summary>Health checks with this tag run only on the readiness endpoint.</summary>
     public const string ReadyTag = "ready";
 
+    /// <summary>Our own activity sources (ADR 0010): work continued outside the request that caused it.</summary>
+    public static readonly string[] ActivitySources = ["Payment.Application", "MockPaymentProvider.Processing"];
+
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
     {
@@ -55,6 +58,7 @@ public static class ServiceDefaultsExtensions
             .WithTracing(tracing =>
                 tracing
                     .AddSource(builder.Environment.ApplicationName)
+                    .AddSource(ActivitySources)
                     .AddAspNetCoreInstrumentation(options =>
                         // Health probes are noise in traces.
                         options.Filter = context => !context.Request.Path.StartsWithSegments("/health")

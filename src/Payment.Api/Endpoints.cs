@@ -5,6 +5,7 @@ using Payment.Application.Idempotency;
 using Payment.Application.Identities;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
+using Payment.Application.Refunds;
 using Payment.Domain.Obligations;
 using Payment.Domain.Payments;
 
@@ -62,6 +63,49 @@ internal static class Endpoints
                 CancellationToken ct
             ) => ToResult(await handler.HandleAsync(command, idempotencyKey, ct), http)
         );
+
+        // A full refund of a succeeded payment (ADR 0009); the same idempotency contract as creating a payment.
+        payments.MapPost(
+            "/{id:guid}/refund",
+            async (
+                Guid id,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                RequestRefundHandler handler,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await handler.HandleAsync(id, idempotencyKey, ct), http)
+        );
+
+        api.MapGet("/refunds/{id:guid}", (Guid id, RefundQueries queries, CancellationToken ct) =>
+                queries.GetAsync(id, ct)
+            )
+            .WithTags("Refunds");
+    }
+
+    private static IResult ToResult(RequestRefundOutcome outcome, HttpContext http)
+    {
+        switch (outcome)
+        {
+            case RequestRefundOutcome.Created created:
+                return TypedResults.Created(RequestRefundHandler.LocationOf(created.Refund.Id), created.Refund);
+
+            case RequestRefundOutcome.Replayed replayed:
+                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
+                if (replayed.Location is not null)
+                {
+                    http.Response.Headers.Location = replayed.Location;
+                }
+
+                return TypedResults.Content(replayed.Body, "application/json", Encoding.UTF8, replayed.StatusCode);
+
+            case RequestRefundOutcome.InProgress inProgress:
+                http.Response.Headers[IdempotencyKeys.ReplayedHeaderName] = "true";
+                http.Response.Headers.RetryAfter = "1";
+                return TypedResults.Accepted(RequestRefundHandler.LocationOf(inProgress.Refund.Id), inProgress.Refund);
+
+            default:
+                throw new InvalidOperationException($"Unexpected outcome {outcome.GetType().Name}.");
+        }
     }
 
     /// <summary>Maps the idempotent outcomes to HTTP (docs/api-contracts/idempotency.md).</summary>

@@ -3,21 +3,26 @@ using Microsoft.Extensions.Logging;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Messaging;
+using Payment.Application.Refunds;
 using Payment.Domain.Payments;
 
 namespace Payment.Application.Payments;
 
 /// <summary>A provider event (docs/api-contracts/mock-provider.md).</summary>
 /// <param name="EventId">Stable across redeliveries: the same event always has the same id.</param>
-/// <param name="Type"><c>payment.processing</c>, <c>payment.succeeded</c> or <c>payment.declined</c>.</param>
-/// <param name="MerchantReference">Our payment id, as we sent it to the provider.</param>
+/// <param name="Type">
+/// <c>payment.processing</c>, <c>payment.succeeded</c>, <c>payment.declined</c> or <c>refund.succeeded</c>.
+/// </param>
+/// <param name="MerchantReference">Our id as we sent it to the provider: the payment's, or the refund's.</param>
+/// <param name="ProviderRefundId">The provider's refund id, for refund events.</param>
 public sealed record ProviderWebhook(
     string? EventId,
     string? Type,
     DateTimeOffset OccurredAt,
     string? ProviderPaymentId,
     Guid MerchantReference,
-    string? DeclineReason
+    string? DeclineReason,
+    string? ProviderRefundId = null
 );
 
 public enum ProviderEventResult
@@ -40,6 +45,7 @@ public sealed partial class CompletePaymentFromWebhookHandler(
     IApplicationDbContext db,
     IDatabaseErrors databaseErrors,
     PaymentCompletion completion,
+    RefundCompletion refundCompletion,
     TimeProvider time,
     ILogger<CompletePaymentFromWebhookHandler> logger
 )
@@ -47,16 +53,28 @@ public sealed partial class CompletePaymentFromWebhookHandler(
     public const string Processing = "payment.processing";
     public const string Succeeded = "payment.succeeded";
     public const string Declined = "payment.declined";
+    public const string RefundSucceeded = "refund.succeeded";
 
     public async Task<ProviderEventResult> HandleAsync(ProviderWebhook webhook, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webhook);
         Validate(webhook);
 
-        if (!await db.Payments.AnyAsync(p => p.Id == webhook.MerchantReference, cancellationToken))
+        // The payment the event is about: our payment id, or for a refund event the refunded payment.
+        var paymentId =
+            webhook.Type == RefundSucceeded
+                ? await db
+                    .Refunds.Where(r => r.Id == webhook.MerchantReference)
+                    .Select(r => (Guid?)r.PaymentId)
+                    .SingleOrDefaultAsync(cancellationToken)
+                : await db
+                    .Payments.Where(p => p.Id == webhook.MerchantReference)
+                    .Select(p => (Guid?)p.Id)
+                    .SingleOrDefaultAsync(cancellationToken);
+        if (paymentId is null)
         {
             // Not stored in the inbox: the provider retries, and the event applies once the payment exists.
-            throw new NotFoundException($"Payment {webhook.MerchantReference} was not found.");
+            throw new NotFoundException($"Payment or refund {webhook.MerchantReference} was not found.");
         }
 
         db.ChangeTracker.Clear();
@@ -65,13 +83,7 @@ public sealed partial class CompletePaymentFromWebhookHandler(
         // 1. Consume the event id. A duplicate delivery hits the unique key (after waiting for the first one's
         //    transaction), and does nothing.
         db.InboxMessages.Add(
-            new InboxMessage(
-                webhook.EventId!,
-                webhook.Type!,
-                webhook.MerchantReference,
-                webhook.OccurredAt,
-                time.GetUtcNow()
-            )
+            new InboxMessage(webhook.EventId!, webhook.Type!, paymentId.Value, webhook.OccurredAt, time.GetUtcNow())
         );
         try
         {
@@ -88,6 +100,15 @@ public sealed partial class CompletePaymentFromWebhookHandler(
         var outcome = webhook.Type switch
         {
             Processing => await ApplyProcessingAsync(webhook, cancellationToken),
+            RefundSucceeded => await refundCompletion.CompleteAsync(
+                webhook.MerchantReference,
+                true,
+                webhook.ProviderRefundId,
+                null,
+                cancellationToken
+            )
+                ? Applied
+                : "ignored: refund already final",
             _ => await completion.CompleteAsync(
                 webhook.MerchantReference,
                 webhook.Type == Succeeded,
@@ -146,9 +167,9 @@ public sealed partial class CompletePaymentFromWebhookHandler(
             errors["eventId"] = [$"Required, at most {InboxMessage.MaxEventIdLength} characters."];
         }
 
-        if (webhook.Type is not (Processing or Succeeded or Declined))
+        if (webhook.Type is not (Processing or Succeeded or Declined or RefundSucceeded))
         {
-            errors["type"] = [$"Expected '{Processing}', '{Succeeded}' or '{Declined}'."];
+            errors["type"] = [$"Expected '{Processing}', '{Succeeded}', '{Declined}' or '{RefundSucceeded}'."];
         }
 
         if (errors.Count > 0)

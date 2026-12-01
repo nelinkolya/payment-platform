@@ -4,6 +4,7 @@ using Payment.Domain.Ledger;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Infrastructure.Persistence.Configurations;
 
@@ -32,6 +33,8 @@ internal sealed class LedgerEntryConfiguration : IEntityTypeConfiguration<Ledger
         builder.HasOne<Partner>().WithMany().HasForeignKey(e => e.PartnerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<CustomerPayment>().WithMany().HasForeignKey(e => e.PaymentId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Obligation>().WithMany().HasForeignKey(e => e.ObligationId).OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<Refund>().WithMany().HasForeignKey(e => e.RefundId).OnDelete(DeleteBehavior.Restrict);
 
         builder.HasIndex(e => new { e.PaymentId, e.Type }).IsUnique().HasDatabaseName(UniquePaymentType);
         builder.HasIndex(e => e.ObligationId);

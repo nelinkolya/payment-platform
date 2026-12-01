@@ -10,6 +10,7 @@ public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligatio
 {
     public const string CheckOutstandingNonNegative = "CK_Obligations_Outstanding_NonNegative";
     public const string CheckReservedWithinOutstanding = "CK_Obligations_Reserved_WithinOutstanding";
+    public const string CheckOutstandingWithinPrincipal = "CK_Obligations_Outstanding_WithinPrincipal";
 
     public void Configure(EntityTypeBuilder<Obligation> builder)
     {
@@ -22,6 +23,8 @@ public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligatio
                 CheckReservedWithinOutstanding,
                 "[ReservedAmount] >= 0 AND [ReservedAmount] <= [OutstandingAmount]"
             );
+            // A refund only gives back what was paid (ADR 0009): the debt never grows above the principal.
+            table.HasCheckConstraint(CheckOutstandingWithinPrincipal, "[OutstandingAmount] <= [PrincipalAmount]");
         });
         builder.Property(o => o.Id).UseIdentityColumn(seed: 1000);
         builder.Property(o => o.Reference).HasMaxLength(50).IsRequired();

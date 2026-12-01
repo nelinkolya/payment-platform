@@ -7,6 +7,8 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
 {
     public DbSet<ProviderPayment> Payments => Set<ProviderPayment>();
 
+    public DbSet<ProviderRefund> Refunds => Set<ProviderRefund>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -23,5 +25,22 @@ public sealed class ProviderDbContext(DbContextOptions<ProviderDbContext> option
         payment.HasIndex(p => p.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
         payment.HasIndex(p => p.MerchantReference);
         payment.HasIndex(p => p.Status);
+        payment.Property(p => p.TraceParent).HasMaxLength(100).IsUnicode(false);
+
+        var refund = modelBuilder.Entity<ProviderRefund>();
+        refund.ToTable("Refunds");
+        refund.Property(r => r.Id).ValueGeneratedNever();
+        refund.Property(r => r.MerchantReference).HasMaxLength(100).IsRequired();
+        refund.Property(r => r.Amount).HasPrecision(19, 2);
+        refund.Property(r => r.Currency).HasMaxLength(3).IsFixedLength().IsUnicode(false).IsRequired();
+        refund.Property(r => r.Status).HasConversion<string>().HasMaxLength(20);
+        refund.Property(r => r.IdempotencyKey).HasMaxLength(ProviderPayment.MaxIdempotencyKeyLength).IsUnicode(false);
+        refund.HasOne<ProviderPayment>().WithMany().HasForeignKey(r => r.PaymentId).OnDelete(DeleteBehavior.Restrict);
+        // Full refunds only: one refund per payment, decided by the database, not by a check-then-insert.
+        refund.HasIndex(r => r.PaymentId).IsUnique();
+        refund.HasIndex(r => r.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
+        refund.HasIndex(r => r.MerchantReference);
+        refund.HasIndex(r => r.Status);
+        refund.Property(r => r.TraceParent).HasMaxLength(100).IsUnicode(false);
     }
 }

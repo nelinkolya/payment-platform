@@ -3,14 +3,17 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
+using Payment.Application.Common;
 using Payment.Application.Messaging;
+using Payment.Application.Refunds;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 
 namespace Payment.Application.Payments;
 
 /// <summary>
-/// Dispatches <c>submit-payment</c> outbox messages: sends the payment to the provider and records what
-/// came back. Run inline right after the creating transaction commits, and by the background worker for
+/// Dispatches the outbox: <c>submit-payment</c> sends a payment to the provider, <c>submit-refund</c> a refund
+/// (ADR 0009), and records what came back. Both share the claim, the lease, the retries and "gave up". Run inline right after the creating transaction commits, and by the background worker for
 /// anything left over (a crash after commit, a provider that was down, an expired lease).
 /// </summary>
 /// <remarks>
@@ -30,6 +33,7 @@ public sealed partial class PaymentSubmission(
     IOutboxStore outbox,
     IPaymentProviderClient provider,
     PaymentCompletion completion,
+    RefundCompletion refundCompletion,
     IOptions<OutboxOptions> options,
     TimeProvider time,
     ILogger<PaymentSubmission> logger
@@ -49,9 +53,22 @@ public sealed partial class PaymentSubmission(
     {
         db.ChangeTracker.Clear();
         var message = await db.OutboxMessages.AsNoTracking().SingleAsync(m => m.Id == messageId, cancellationToken);
+
+        // Continue the trace of the request that wrote the message (ADR 0010): the provider call below carries it.
+        using var activity = PaymentTelemetry.StartContinuation("outbox " + message.Type, message.TraceParent);
+        activity?.SetTag("payment.id", message.PaymentId);
+        activity?.SetTag("refund.id", message.RefundId);
+        activity?.SetTag("outbox.attempt", message.Attempts + 1);
         try
         {
-            await SubmitAsync(message, token, cancellationToken);
+            if (message.Type == OutboxMessage.SubmitRefund)
+            {
+                await SubmitRefundAsync(message, token);
+            }
+            else
+            {
+                await SubmitAsync(message, token, cancellationToken);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -132,6 +149,93 @@ public sealed partial class PaymentSubmission(
             // the same key; the retry either finds the charge or makes it.
             LogProviderUnavailable(logger, ex, message.PaymentId, message.Attempts + 1);
             await PaymentStatusChanges.MoveAsync(db, message.PaymentId, PaymentStatus.Unknown, time.GetUtcNow());
+            await ScheduleRetryAsync(message, token, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The refund counterpart of <see cref="SubmitAsync"/>, with the same rules: an outright refusal fails the
+    /// refund only on a first, unambiguous attempt; no definite answer is Unknown and a retry with the same key.
+    /// </summary>
+    private async Task SubmitRefundAsync(OutboxMessage message, Guid token)
+    {
+        var refundId = message.RefundId ?? throw new InvalidOperationException($"Message {message.Id} has no refund.");
+        var refund = await db
+            .Refunds.Where(r => r.Id == refundId)
+            .Select(r => new
+            {
+                r.Status,
+                r.Amount,
+                ProviderPaymentId = db
+                    .Payments.Where(p => p.Id == r.PaymentId)
+                    .Select(p => p.ProviderPaymentId)
+                    .Single(),
+            })
+            .SingleOrDefaultAsync(CancellationToken.None);
+
+        if (refund?.Status is not (RefundStatus.Requested or RefundStatus.Unknown))
+        {
+            await MarkProcessedAsync(message.Id, token, error: null); // accepted, final, or gone
+            return;
+        }
+
+        if (refund.ProviderPaymentId is null)
+        {
+            // A succeeded payment the provider never told us its id for: nothing to refund at the provider.
+            await refundCompletion.CompleteAsync(
+                refundId,
+                false,
+                null,
+                "provider_payment_unknown",
+                CancellationToken.None
+            );
+            await MarkProcessedAsync(message.Id, token, error: null);
+            return;
+        }
+
+        try
+        {
+            switch (
+                await provider.RefundAsync(refundId, refund.ProviderPaymentId, refund.Amount, CancellationToken.None)
+            )
+            {
+                case ProviderSubmission.Accepted accepted:
+                    await RefundStatusChanges.MoveAsync(
+                        db,
+                        refundId,
+                        RefundStatus.Processing,
+                        time.GetUtcNow(),
+                        accepted.ProviderPaymentId
+                    );
+                    await MarkProcessedAsync(message.Id, token, error: null);
+                    break;
+
+                case ProviderSubmission.Rejected rejected
+                    when message.Attempts == 0 && refund.Status == RefundStatus.Requested:
+                    await refundCompletion.CompleteAsync(
+                        refundId,
+                        false,
+                        null,
+                        rejected.Reason,
+                        CancellationToken.None
+                    );
+                    await MarkProcessedAsync(message.Id, token, error: null);
+                    break;
+
+                case ProviderSubmission.Rejected rejected:
+                    await RefundStatusChanges.MoveAsync(db, refundId, RefundStatus.Unknown, time.GetUtcNow());
+                    await ScheduleRetryAsync(
+                        message,
+                        token,
+                        $"refused ({rejected.Reason}) after an earlier ambiguous attempt"
+                    );
+                    break;
+            }
+        }
+        catch (ProviderUnavailableException ex)
+        {
+            LogProviderUnavailable(logger, ex, message.PaymentId, message.Attempts + 1);
+            await RefundStatusChanges.MoveAsync(db, refundId, RefundStatus.Unknown, time.GetUtcNow());
             await ScheduleRetryAsync(message, token, ex.Message);
         }
     }

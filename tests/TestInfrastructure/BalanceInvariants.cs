@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Domain.Ledger;
 using Payment.Domain.Payments;
+using Payment.Domain.Refunds;
 using Payment.Infrastructure.Persistence;
 
 namespace Payment.TestInfrastructure;
@@ -15,21 +16,27 @@ public sealed record BalanceSnapshot(
     decimal SucceededSum,
     int SucceededCount,
     decimal LedgerSettledSum,
-    int LedgerSettledCount
+    int LedgerSettledCount,
+    decimal RefundedSum = 0,
+    int RefundedCount = 0,
+    decimal LedgerCompensatedSum = 0,
+    int LedgerCompensatedCount = 0
 )
 {
     /// <summary>Reserved must equal the sum of payments without a final result.</summary>
     public bool ReservedMatchesPayments => Reserved == InFlightSum;
 
-    /// <summary>Outstanding must equal principal minus everything that succeeded.</summary>
-    public bool OutstandingMatchesPayments => Outstanding == Principal - SucceededSum;
+    /// <summary>Outstanding must equal principal minus everything that succeeded, plus everything refunded.</summary>
+    public bool OutstandingMatchesPayments => Outstanding == Principal - SucceededSum + RefundedSum;
 
     /// <summary>
-    /// The ledger explains the debt: one settlement entry per succeeded payment, and principal minus the
-    /// settled entries is exactly what is still outstanding (ADR 0008).
+    /// The ledger explains the debt: one settlement entry per succeeded payment, one compensation per succeeded
+    /// refund, and principal minus settlements plus compensations is exactly what is outstanding (ADR 0008, 0009).
     /// </summary>
     public bool LedgerMatchesBalance =>
-        LedgerSettledCount == SucceededCount && Outstanding == Principal - LedgerSettledSum;
+        LedgerSettledCount == SucceededCount
+        && LedgerCompensatedCount == RefundedCount
+        && Outstanding == Principal - LedgerSettledSum + LedgerCompensatedSum;
 
     public bool IsConsistent =>
         ReservedMatchesPayments
@@ -52,10 +59,20 @@ public sealed record BalanceSnapshot(
             .Select(p => new { p.Status, p.Amount })
             .ToListAsync(cancellationToken);
 
-        var ledger = await db
+        var entries = await db
             .LedgerEntries.AsNoTracking()
-            .Where(e => e.ObligationId == obligationId && e.Type == LedgerEntryType.PaymentSettled)
+            .Where(e => e.ObligationId == obligationId)
+            .Select(e => new { e.Type, e.Amount })
+            .ToListAsync(cancellationToken);
+        var ledger = entries.Where(e => e.Type == LedgerEntryType.PaymentSettled).Select(e => e.Amount).ToList();
+        var compensations = entries
+            .Where(e => e.Type == LedgerEntryType.RefundCompensation)
             .Select(e => e.Amount)
+            .ToList();
+        var refunded = await db
+            .Refunds.AsNoTracking()
+            .Where(r => r.ObligationId == obligationId && r.Status == RefundStatus.Succeeded)
+            .Select(r => r.Amount)
             .ToListAsync(cancellationToken);
 
         return new BalanceSnapshot(
@@ -67,7 +84,11 @@ public sealed record BalanceSnapshot(
             payments.Where(p => p.Status == PaymentStatus.Succeeded).Sum(p => p.Amount.Amount),
             payments.Count(p => p.Status == PaymentStatus.Succeeded),
             ledger.Sum(a => a.Amount),
-            ledger.Count
+            ledger.Count,
+            refunded.Sum(a => a.Amount),
+            refunded.Count,
+            compensations.Sum(a => a.Amount),
+            compensations.Count
         );
     }
 }

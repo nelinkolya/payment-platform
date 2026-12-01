@@ -38,23 +38,37 @@ public sealed class OutboxOptions
 public sealed class OutboxMessage
 {
     public const string SubmitPayment = "submit-payment";
+    public const string SubmitRefund = "submit-refund";
     public const int MaxErrorLength = 500;
 
     private OutboxMessage() { }
 
     public OutboxMessage(string type, Guid paymentId, DateTimeOffset createdAt, DateTimeOffset dueAt)
+        : this(type, paymentId, null, createdAt, dueAt) { }
+
+    public OutboxMessage(string type, Guid paymentId, Guid? refundId, DateTimeOffset createdAt, DateTimeOffset dueAt)
     {
         Type = type;
         PaymentId = paymentId;
+        RefundId = refundId;
         CreatedAt = createdAt;
         NextAttemptAt = dueAt;
+        // The trace of the request that wrote the message: its dispatch continues that trace (ADR 0010).
+        TraceParent = System.Diagnostics.Activity.Current?.Id;
     }
 
     public long Id { get; private set; }
 
     public string Type { get; private set; } = null!;
 
+    /// <summary>The payment the message is about (for a refund: the refunded payment).</summary>
     public Guid PaymentId { get; private set; }
+
+    /// <summary>Set for <see cref="SubmitRefund"/>: the refund to submit.</summary>
+    public Guid? RefundId { get; private set; }
+
+    /// <summary>W3C <c>traceparent</c> of the request that wrote the message (null outside a trace).</summary>
+    public string? TraceParent { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
 

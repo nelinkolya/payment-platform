@@ -51,7 +51,7 @@ test('a payment approved by the provider becomes Succeeded without reloading', a
   await expect(row).toContainText('LN-1002')
   await expect(row).toContainText('alice')
   // Processing first, then the webhook flips it; the page polls while a payment is in flight.
-  await expect(row.locator('.status')).toHaveText('Succeeded')
+  await expect(row.locator('.status:not(.refund)')).toHaveText('Succeeded')
 })
 
 test('a payment declined by the provider becomes Failed and shows the reason', async ({ page }) => {
@@ -59,7 +59,7 @@ test('a payment declined by the provider becomes Failed and shows the reason', a
 
   await createPayment(page, amount)
 
-  const status = newestRowWith(page, amount).locator('.status')
+  const status = newestRowWith(page, amount).locator('.status:not(.refund)')
   await expect(status).toHaveText('Failed')
   await expect(status).toHaveAttribute('title', 'insufficient_funds')
 })

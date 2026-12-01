@@ -20,6 +20,68 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
 
     public bool LookupUnavailable { get; set; }
 
+    /// <summary>
+    /// The trace each call to the provider ran in (call, our payment or refund id, trace id): what a real
+    /// provider would receive as the traceparent header of that request (ADR 0010).
+    /// </summary>
+    public ConcurrentQueue<(string Call, Guid Id, string? TraceId)> Traces { get; } = new();
+
+    private void Trace(string call, Guid id) =>
+        Traces.Enqueue((call, id, System.Diagnostics.Activity.Current?.TraceId.ToHexString()));
+
+    /// <summary>Every refund submission received (refund id, provider payment id, amount).</summary>
+    public ConcurrentQueue<(Guid RefundId, string ProviderPaymentId, Money Amount)> RefundSubmissions { get; } = new();
+
+    /// <summary>What the provider "knows" about our refunds, as refund reconciliation will see it.</summary>
+    public ConcurrentDictionary<Guid, ProviderCharge[]> Refunds { get; } = new();
+
+    /// <summary>How the next refund submissions are answered (default: accepted).</summary>
+    public Func<Guid, ProviderSubmission> RefundBehaviour { get; set; } =
+        refundId => new ProviderSubmission.Accepted(ProviderRefundIdFor(refundId));
+
+    public Task<ProviderSubmission> RefundAsync(
+        Guid refundId,
+        string providerPaymentId,
+        Money amount,
+        CancellationToken cancellationToken
+    )
+    {
+        RefundSubmissions.Enqueue((refundId, providerPaymentId, amount));
+        Trace("refund", refundId);
+        var result = RefundBehaviour(refundId);
+        if (result is ProviderSubmission.Accepted accepted)
+        {
+            Refunds.TryAdd(
+                refundId,
+                [
+                    new ProviderCharge(
+                        accepted.ProviderPaymentId,
+                        ProviderChargeState.Pending,
+                        null,
+                        DateTimeOffset.UtcNow
+                    ),
+                ]
+            );
+        }
+
+        return Task.FromResult(result);
+    }
+
+    public Task<IReadOnlyList<ProviderCharge>> LookupRefundsAsync(Guid refundId, CancellationToken cancellationToken)
+    {
+        Trace("lookup-refund", refundId);
+        return LookupUnavailable
+            ? throw new ProviderUnavailableException("Simulated lookup failure.")
+            : Task.FromResult<IReadOnlyList<ProviderCharge>>(Refunds.TryGetValue(refundId, out var r) ? r : []);
+    }
+
+    /// <summary>A deterministic provider refund id (a GUID, "D" format, like the real provider's).</summary>
+    public static string ProviderRefundIdFor(Guid refundId) => ProviderIdFor(refundId);
+
+    /// <summary>The provider's refund event id: "{provider refund id:N}:refund.succeeded".</summary>
+    public static string RefundEventIdFor(Guid refundId) =>
+        $"{Guid.Parse(ProviderRefundIdFor(refundId)):N}:refund.succeeded";
+
     /// <summary>Records what the provider "knows" about a payment, as reconciliation will see it.</summary>
     public void SetCharge(Guid paymentId, ProviderChargeState state, string? declineReason = null) =>
         Charges[paymentId] = [
@@ -29,12 +91,15 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     /// <summary>An anomaly: the provider holds several charges for one payment.</summary>
     public void SetCharges(Guid paymentId, params ProviderCharge[] charges) => Charges[paymentId] = charges;
 
-    public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken) =>
-        LookupUnavailable
+    public Task<IReadOnlyList<ProviderCharge>> LookupAsync(Guid paymentId, CancellationToken cancellationToken)
+    {
+        Trace("lookup", paymentId);
+        return LookupUnavailable
             ? throw new ProviderUnavailableException("Simulated lookup failure.")
             : Task.FromResult<IReadOnlyList<ProviderCharge>>(
                 Charges.TryGetValue(paymentId, out var charges) ? charges : []
             );
+    }
 
     public void AcceptAll() => _behaviour = Accept;
 
@@ -51,6 +116,7 @@ public sealed class FakePaymentProvider : IPaymentProviderClient
     public async Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken)
     {
         Submissions.Enqueue((paymentId, amount));
+        Trace("submit", paymentId);
 
         var held = Interlocked.Exchange(ref _held, null);
         if (held is null)
