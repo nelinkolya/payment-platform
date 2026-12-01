@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Calendar;
@@ -131,6 +132,7 @@ public sealed class CreateScheduleHandler(
             now
         );
         db.PaymentSchedules.Add(schedule);
+        Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, now);
         try
         {
             await db.SaveChangesAsync(cancellationToken);

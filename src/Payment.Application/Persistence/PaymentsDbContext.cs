@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
 using Payment.Domain.Calendar;
@@ -49,6 +50,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<ScheduledInstalment> ScheduledInstalments => Set<ScheduledInstalment>();
 
     public DbSet<Mandate> Mandates => Set<Mandate>();
+
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

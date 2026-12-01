@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain.Calendar;
 using Payment.Domain.Mandates;
@@ -173,6 +174,12 @@ public sealed class ScheduledDebits(
             // down costs the run nothing (it would otherwise wait out every call's timeouts in turn).
             var message = new OutboxMessage(OutboxMessage.SubmitPayment, payment.Id, now, dueAt: now);
             db.OutboxMessages.Add(message);
+            Notifications.Notifications.Add(
+                db,
+                obligation.PartnerId,
+                ChangeKinds.Payments | ChangeKinds.Obligations,
+                now
+            );
             try
             {
                 await db.SaveChangesAsync(cancellationToken);

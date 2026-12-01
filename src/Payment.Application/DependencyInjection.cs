@@ -4,6 +4,7 @@ using Payment.Application.Idempotency;
 using Payment.Application.Identities;
 using Payment.Application.Mandates;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Reconciliation;
@@ -42,6 +43,8 @@ public static class DependencyInjection
         services.AddScoped<ScheduledDebits>();
         services.AddScoped<MandateQueries>();
         services.AddScoped<MandateCommands>();
+        services.Configure<NotificationOptions>(configuration.GetSection(NotificationOptions.SectionName));
+        services.AddScoped<NotificationStore>();
         return services;
     }
 }

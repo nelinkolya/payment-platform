@@ -57,6 +57,14 @@ internal static class DevelopmentEndpoints
                     );
                     db.Obligations.Add(obligation);
                     await db.SaveChangesAsync(ct);
+                    // Its dashboards learn about it like about any other change (ADR 0018).
+                    Payment.Application.Notifications.Notifications.Add(
+                        db,
+                        identity.PartnerId,
+                        Payment.Application.Notifications.ChangeKinds.Obligations,
+                        time.GetUtcNow()
+                    );
+                    await db.SaveChangesAsync(ct);
                     return Results.Ok(new CreatedObligation(obligation.Id, obligation.Reference));
                 }
             )

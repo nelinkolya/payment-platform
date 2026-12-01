@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Common;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain.Payments;
 
@@ -63,6 +64,13 @@ public sealed class PaymentCompletion(PaymentsDbContext db, ObligationBalances b
             {
                 db.LedgerEntries.Add(entry);
             }
+
+            Notifications.Notifications.Add(
+                db,
+                obligation.PartnerId,
+                ChangeKinds.Payments | ChangeKinds.Obligations,
+                time.GetUtcNow()
+            );
 
             // The schedule follows (ADR 0014, ADR 0016): a scheduled debit settles its instalment (paid or missed);
             // a customer's own payment covers instalments already due, then trims from the end; and the schedule

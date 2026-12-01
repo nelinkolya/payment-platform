@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
+import { pollUnless, useLive } from '../../live/liveStore'
 
 export const paymentStatuses = ['Reserved', 'Processing', 'Unknown', 'Succeeded', 'Failed'] as const
 export type PaymentStatus = (typeof paymentStatuses)[number]
@@ -162,6 +163,7 @@ export const IN_FLIGHT_POLL_MS = 2000
 
 export function usePayments(filters: PaymentFilters, enabled = true) {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   return useQuery({
     queryKey: paymentKeys.list(partner ?? '', filters),
     queryFn: ({ signal }) => {
@@ -181,7 +183,7 @@ export function usePayments(filters: PaymentFilters, enabled = true) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === partner ? previous : undefined,
     refetchInterval: (query) =>
-      query.state.data?.items.some(isInFlight) ? IN_FLIGHT_POLL_MS : false,
+      query.state.data?.items.some(isInFlight) ? pollUnless(live, IN_FLIGHT_POLL_MS) : false,
   })
 }
 
@@ -194,6 +196,7 @@ export const STATS_POLL_MS = 10_000
 /** Totals for the stats row; polled while anything is still in flight. */
 export function usePaymentStats() {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   return useQuery({
     queryKey: paymentKeys.stats(partner ?? ''),
     queryFn: ({ signal }) => apiRequest<PaymentStats>('/api/payments/stats', { signal }),
@@ -201,7 +204,7 @@ export function usePaymentStats() {
     refetchInterval: (query) =>
       query.state.data &&
       (query.state.data.pendingCount > 0 || query.state.data.refundsInFlight > 0)
-        ? STATS_POLL_MS
+        ? pollUnless(live, STATS_POLL_MS)
         : false,
   })
 }
@@ -327,12 +330,13 @@ export function useObligationsFollowRefunds(payments: Payment[] | undefined) {
 export function usePaymentUntilFinal(id: string, onFinal: () => void) {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   const query = useQuery({
     queryKey: paymentKeys.detail(partner ?? '', id),
     queryFn: ({ signal }) => apiRequest<Payment>(`/api/payments/${id}`, { signal }),
     enabled: partner !== undefined,
     refetchInterval: (q) =>
-      q.state.data && isFinal(q.state.data.status) ? false : IN_FLIGHT_POLL_MS,
+      q.state.data && isFinal(q.state.data.status) ? false : pollUnless(live, IN_FLIGHT_POLL_MS),
   })
 
   const final = query.data !== undefined && isFinal(query.data.status)

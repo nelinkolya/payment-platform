@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Calendar;
@@ -131,6 +132,7 @@ public sealed class ScheduleChanges(
             // Also the concurrency token EF checks in the UPDATE itself (belt and braces).
             db.Entry(instalment).Property(i => i.Version).OriginalValue = instalment.Version.ToArray();
             change(schedule!, obligation.OutstandingAmount, calendar, operatorId, time.GetUtcNow());
+            Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, time.GetUtcNow());
             try
             {
                 await db.SaveChangesAsync(cancellationToken);

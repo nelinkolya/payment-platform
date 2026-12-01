@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Domain.Mandates;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
@@ -58,5 +59,18 @@ public sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMe
         builder.Property(m => m.Outcome).HasMaxLength(100).IsRequired();
         builder.HasIndex(m => m.PaymentId);
         builder.HasIndex(m => m.ReceivedAt); // cleanup deletes by age
+    }
+}
+
+public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notification>
+{
+    public void Configure(EntityTypeBuilder<Notification> builder)
+    {
+        builder.ToTable("Notifications");
+        builder.HasKey(n => n.Id);
+        builder.Property(n => n.Kinds).HasConversion<int>();
+        // The publisher's query: unpublished rows in order. Filtered, so published rows cost nothing.
+        builder.HasIndex(n => n.Id).HasFilter("[PublishedAt] IS NULL").HasDatabaseName("IX_Notifications_Pending");
+        builder.HasIndex(n => n.PublishedAt).HasFilter("[PublishedAt] IS NOT NULL"); // cleanup by age
     }
 }

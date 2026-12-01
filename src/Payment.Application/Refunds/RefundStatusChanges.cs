@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain.Refunds;
 
@@ -18,12 +19,25 @@ public static class RefundStatusChanges
     {
         ArgumentNullException.ThrowIfNull(db);
         var sources = to.AllowedSources();
-        return db
-            .Refunds.Where(r => r.Id == refundId && sources.Contains(r.Status))
-            .ExecuteUpdateAsync(s =>
-                s.SetProperty(r => r.Status, to)
-                    .SetProperty(r => r.ProviderRefundId, r => providerRefundId ?? r.ProviderRefundId)
-                    .SetProperty(r => r.UpdatedAt, now)
-            );
+        // With its dashboard notification, in one transaction (ADR 0018).
+        return Notifications.Notifications.WithNotificationAsync(
+            db,
+            () =>
+                db
+                    .Refunds.Where(r => r.Id == refundId && sources.Contains(r.Status))
+                    .ExecuteUpdateAsync(s =>
+                        s.SetProperty(r => r.Status, to)
+                            .SetProperty(r => r.ProviderRefundId, r => providerRefundId ?? r.ProviderRefundId)
+                            .SetProperty(r => r.UpdatedAt, now)
+                    ),
+            () =>
+                Notifications.Notifications.AddForRefundAsync(
+                    db,
+                    refundId,
+                    ChangeKinds.Payments,
+                    now,
+                    CancellationToken.None
+                )
+        );
     }
 }

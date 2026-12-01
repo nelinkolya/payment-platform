@@ -4,6 +4,7 @@ using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Payments;
@@ -179,6 +180,12 @@ public sealed class CreatePaymentHandler(
                     dueAt: outboxSettings.DispatchInline ? now + outboxSettings.InlineGrace : now
                 );
                 db.OutboxMessages.Add(message);
+                Notifications.Notifications.Add(
+                    db,
+                    identity.PartnerId,
+                    ChangeKinds.Payments | ChangeKinds.Obligations,
+                    now
+                );
                 await db.SaveChangesAsync(cancellationToken);
                 // Not the request token: a commit cancelled mid-way can still succeed on the server, and then
                 // the provider would never be called while the key keeps answering 202.

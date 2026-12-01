@@ -18,6 +18,11 @@ builder.Services.AddScoped<Payment.Application.Abstractions.ICurrentIdentity>(sp
 );
 builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
 builder.Services.AddHostedService<OutboxWorker>();
+
+// Live updates (ADR 0018): SignalR hub + the relay that publishes committed notifications.
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<Payment.Api.Live.NotificationPublisher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Payment.Api.Live.NotificationPublisher>());
 builder.AddBackgroundJobs();
 
 // Throw binding failures in every environment so they get the same ProblemDetails `code` as other 400s.
@@ -36,6 +41,7 @@ app.UseStatusCodePages();
 
 app.MapDefaultEndpoints();
 app.MapPaymentPlatformApi();
+app.MapHub<Payment.Api.Live.NotificationsHub>(Payment.Api.Live.NotificationsHub.Path);
 if (app.Environment.IsDevelopment())
 {
     app.MapDevelopmentApi(); // E2E setup only: never in other environments
