@@ -37,7 +37,7 @@ public sealed class ThousandRequestTests(SqlServerFixture sqlServer) : ApiTestBa
         var obligation = await ReadObligationAsync(obligationId);
         Assert.Equal(300m, obligation.ReservedAmount.Amount);
         Assert.Equal(0m, obligation.AvailableAmount.Amount);
-        Assert.Equal(300, await LivePaymentCountAsync(obligationId));
+        Assert.Equal(300, await PaymentCountAsync(obligationId));
     }
 
     [Fact(Explicit = true)]
@@ -58,7 +58,8 @@ public sealed class ThousandRequestTests(SqlServerFixture sqlServer) : ApiTestBa
         });
 
         Assert.Single(ids.Distinct());
-        Assert.Equal(1, await LivePaymentCountAsync(obligationId));
+        // Every payment ever made for this fresh obligation, failed ones too: one.
+        Assert.Equal(1, await PaymentCountAsync(obligationId, includeFailed: true));
         Assert.Equal(25m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
     }
 

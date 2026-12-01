@@ -4,6 +4,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MockPaymentProvider\MockPaymentProvider.csproj" />
     <ProjectReference Include="..\..\src\Payment.Application\Payment.Application.csproj" />
+    <!-- Built, not referenced (both apps define Program): ProcessCrashTests runs it as its own process. -->
+    <ProjectReference Include="..\..\src\Payment.Api\Payment.Api.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>

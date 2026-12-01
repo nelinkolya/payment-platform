@@ -59,7 +59,7 @@ k6 run -e DURATION=1m tests/LoadTests/payments.js       # проти API в Deve
 
 | Проблема | Як відтворено | Рішення | Що захищає |
 |---|---|---|---|
-| Lost update балансу: п'ять одночасних платежів по $300 проти $1000 | Тест із `Barrier`, окремі HTTP-запити; наївне read → modify → save приймає більше, ніж є | Атомарний умовний `UPDATE` для резерву, `UPDLOCK` для завершення; порівняно 12 підходів ([lost-update](docs/scenarios/lost-update.md), ADR 0004) | `ConcurrentPaymentTests`, ×1000 у nightly |
+| Lost update балансу: п'ять одночасних платежів по $300 проти $1000 | Одночасний старт (`Concurrently.RunAsync`), окремі HTTP-запити; наївне read → modify → save приймає більше, ніж є | Атомарний умовний `UPDATE` для резерву, `UPDLOCK` для завершення; порівняно 12 підходів ([lost-update](docs/scenarios/lost-update.md), ADR 0004) | `ConcurrentPaymentTests`, ×1000 у nightly |
 | Дублікат запиту (подвійний клік, повтор після таймауту) | Паралельні однакові запити; `AnyAsync()` перед `Insert` пропускає дублі | Унікальний індекс на ключ, ключ — перший запис у транзакції, 2601/2627 → replay ([idempotency](docs/scenarios/idempotency.md)) | `ConcurrentIdempotencyTests` |
 | Відповідь провайдера загубилась | Симуляції 5xx / timeout після списання | `Unknown`, а не `Failed`; повтор із тим самим ключем; reconciliation ([provider-failures](docs/scenarios/provider-failures.md), [reconciliation](docs/scenarios/reconciliation.md)) | Provider-тести, `ReconciliationTests` |
 | Процес упав після списання | `CommandGate`, а з фази 8 — kill -9 справжнього процесу | Outbox + inbox, ідемпотентна фіналізація, ledger з унікальним `(PaymentId, Type)` ([ledger](docs/scenarios/ledger.md)) | `CrashRecoveryTests`, `ProcessCrashTests` |
