@@ -355,10 +355,10 @@ Timeout не означає Failed: провайдер міг провести �
 | Playwright E2E | Так | Так |
 | k6 load testing | — | Так |
 
-- [ ] Extended workflow (`schedule` + `workflow_dispatch`).
-- [ ] Crash recovery тест (зупинка процесу / контейнера посеред обробки).
-- [ ] k6 сценарії.
-- [ ] Підсумкові ADR, README з «історіями для співбесіди»: проблема → як відтворив → варіанти → вибір → тест.
+- [x] Extended workflow (`schedule` + `workflow_dispatch`): `.github/workflows/extended.yml` ([ADR 0019](adr/0019-test-pipelines.md)).
+- [x] Crash recovery тест (зупинка процесу / контейнера посеред обробки): `ProcessCrashTests` — kill -9 Payment API після списання.
+- [x] k6 сценарії: `tests/LoadTests/payments.js` (створення, повтори з ключем, читання; пороги latency й коректності).
+- [x] Підсумкові ADR, README з «історіями для співбесіди»: проблема → як відтворив → варіанти → вибір → тест.
 
 Критичні інтеграційні тести — зі справжнім SQL Server через Testcontainers.MsSql, а не EF InMemory. Перевіряти HTTP responses, кінцевий стан БД, ledger entries та фактичні списання у provider. Не покладатися на випадкові затримки для відтворення race condition.
 
@@ -394,4 +394,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 8: extended pipeline (nightly / manual: concurrency × 1000, crash recovery, k6), k6 сценарії, підсумкові ADR і README з «історіями для співбесіди». Фаза 7 завершена (7a [ADR 0017](adr/0017-optimistic-concurrency.md), 7b [ADR 0018](adr/0018-live-updates.md)).
+Усі фази плану завершено (0–8). Можливі продовження поза планом: часткові refund-и, перестворення графіка після refund-у, reconciliation для mandate-ів, backplane для SignalR при кількох екземплярах API.
