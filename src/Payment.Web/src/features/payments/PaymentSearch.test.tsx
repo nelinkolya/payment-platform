@@ -133,7 +133,11 @@ describe('Stats row', () => {
     const collected = (await screen.findByText('Collected', { selector: 'dt' })).closest('.stat')!
     await waitFor(() => expect(collected).toHaveTextContent('$300.00'))
     expect(collected).toHaveTextContent('2 payments, $100.00 refunded')
-    expect(screen.getByText('Pending', { selector: 'dt' }).closest('.stat')).toHaveTextContent('$50.00')
-    expect(screen.getByText('Failed', { selector: 'dt' }).closest('.stat')).toHaveTextContent('$200.00')
+    expect(screen.getByText('Pending', { selector: 'dt' }).closest('.stat')).toHaveTextContent(
+      '$50.00',
+    )
+    expect(screen.getByText('Failed', { selector: 'dt' }).closest('.stat')).toHaveTextContent(
+      '$200.00',
+    )
   })
 })
