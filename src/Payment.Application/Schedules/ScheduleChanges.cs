@@ -41,7 +41,6 @@ public sealed class ScheduleChanges(
     )
     {
         ArgumentNullException.ThrowIfNull(command);
-        var expected = EntityTags.ParseIfMatch(ifMatch);
         if (!Money.TryFromDecimal(command.Amount, out var amount))
         {
             throw new RequestValidationException(
@@ -55,7 +54,7 @@ public sealed class ScheduleChanges(
         return ApplyAsync(
             obligationId,
             instalmentId,
-            expected,
+            ifMatch,
             (schedule, obligationOutstanding, calendar, operatorId, now) =>
                 schedule.ChangeInstalment(
                     instalmentId,
@@ -81,7 +80,7 @@ public sealed class ScheduleChanges(
         ApplyAsync(
             obligationId,
             instalmentId,
-            EntityTags.ParseIfMatch(ifMatch),
+            ifMatch,
             (schedule, _, _, operatorId, now) => schedule.CancelInstalment(instalmentId, operatorId, now),
             cancellationToken
         );
@@ -89,7 +88,7 @@ public sealed class ScheduleChanges(
     private async Task<ScheduleDetails> ApplyAsync(
         int obligationId,
         Guid instalmentId,
-        byte[]? expectedVersion,
+        string? ifMatch,
         Action<PaymentSchedule, Money, BusinessCalendar, int, DateTimeOffset> change,
         CancellationToken cancellationToken
     )
@@ -115,24 +114,22 @@ public sealed class ScheduleChanges(
                     $"Instalment {instalmentId} of obligation {obligationId} was not found."
                 );
 
-            // After the lookup, so that another partner's request is 404 (spec §5), not 428.
-            if (expectedVersion is null)
+            // After the lookup, so that another partner's request is 404 (spec §5), not 428. Then the version the
+            // operator's change is based on, under the lock: nothing can change the row between this comparison
+            // and the write. A repeated cancel with the old version is a conflict too: the client cannot know
+            // what it would be confirming.
+            switch (EntityTags.Evaluate(ifMatch, instalment.Version))
             {
-                throw new PreconditionRequiredException();
-            }
-
-            // The version the operator's change is based on, checked under the lock: nothing can change the row
-            // between this comparison and the write. A repeated cancel with the old version is still a conflict:
-            // the client cannot know what it would be confirming.
-            if (!instalment.Version.AsSpan().SequenceEqual(expectedVersion))
-            {
-                throw new PreconditionFailedException(
-                    $"Instalment {instalment.Sequence} changed since you read it (by {(instalment.UpdatedByOperatorId is null ? "the system" : "another operator")}); reload it and decide again."
-                );
+                case IfMatchResult.Missing:
+                    throw new PreconditionRequiredException();
+                case IfMatchResult.Stale:
+                    throw new PreconditionFailedException(
+                        $"Instalment {instalment.Sequence} changed since you read it ({(instalment.UpdatedByOperatorId is null ? "by the system" : "by an operator")}); reload it and decide again."
+                    );
             }
 
             // Also the concurrency token EF checks in the UPDATE itself (belt and braces).
-            db.Entry(instalment).Property(i => i.Version).OriginalValue = expectedVersion;
+            db.Entry(instalment).Property(i => i.Version).OriginalValue = instalment.Version.ToArray();
             change(schedule!, obligation.OutstandingAmount, calendar, operatorId, time.GetUtcNow());
             try
             {

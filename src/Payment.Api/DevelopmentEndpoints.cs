@@ -30,22 +30,34 @@ internal static class DevelopmentEndpoints
                     CancellationToken ct
                 ) =>
                 {
+                    if (!Money.TryFromDecimal(request.Principal, out var principal) || !principal.IsPositive)
+                    {
+                        return Results.ValidationProblem(
+                            new Dictionary<string, string[]> { ["principal"] = ["Positive, at most 2 decimals."] }
+                        );
+                    }
+
                     var customerId = await db
                         .Customers.Where(c => c.PartnerId == identity.PartnerId)
                         .OrderBy(c => c.Id)
-                        .Select(c => c.Id)
-                        .FirstAsync(ct);
+                        .Select(c => (int?)c.Id)
+                        .FirstOrDefaultAsync(ct);
+                    if (customerId is null)
+                    {
+                        return Results.NotFound();
+                    }
+
                     var obligation = new Obligation(
                         0,
                         identity.PartnerId,
-                        customerId,
+                        customerId.Value,
                         "E2E-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
-                        Money.FromDecimal(request.Principal),
+                        principal,
                         time.GetUtcNow()
                     );
                     db.Obligations.Add(obligation);
                     await db.SaveChangesAsync(ct);
-                    return TypedResults.Ok(new CreatedObligation(obligation.Id, obligation.Reference));
+                    return Results.Ok(new CreatedObligation(obligation.Id, obligation.Reference));
                 }
             )
             .AddEndpointFilter<PartnerIdentityFilter>()

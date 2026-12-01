@@ -78,7 +78,7 @@ public sealed class PreconditionFailedException : Exception
 public sealed class PreconditionRequiredException : Exception
 {
     public PreconditionRequiredException()
-        : base("If-Match is required: send the version (ETag) of what you are changing.") { }
+        : base("If-Match is required: send the version (ETag) of what you are changing (not \"*\").") { }
 
     public PreconditionRequiredException(string message)
         : base(message) { }
@@ -87,33 +87,45 @@ public sealed class PreconditionRequiredException : Exception
         : base(message, innerException) { }
 }
 
+/// <summary>What an If-Match header says about a resource's current version (RFC 9110 §13.1.1).</summary>
+public enum IfMatchResult
+{
+    /// <summary>No If-Match, or only "*": the change does not name the version it is based on (428).</summary>
+    Missing,
+
+    /// <summary>One of the listed strong tags is the current version.</summary>
+    Matches,
+
+    /// <summary>None of the listed tags is the current version (or none is a valid strong tag): 412.</summary>
+    Stale,
+}
+
 /// <summary>ETags for row versions: a quoted base64 string (RFC 9110 strong entity tag).</summary>
 public static class EntityTags
 {
     public static string Format(byte[] version) => $"\"{Convert.ToBase64String(version)}\"";
 
-    /// <summary>The version an If-Match names; null if missing. A malformed tag matches nothing (412).</summary>
-    public static byte[]? ParseIfMatch(string? ifMatch)
+    /// <summary>
+    /// Compares an If-Match field with the current version the way RFC 9110 requires: a comma-separated list of
+    /// entity tags, strong comparison (a weak tag never matches), each tag compared as an opaque quoted string.
+    /// "*" would match any existing version, which says nothing about what the client saw, so it counts as missing.
+    /// </summary>
+    public static IfMatchResult Evaluate(string? ifMatch, byte[] current)
     {
-        if (string.IsNullOrWhiteSpace(ifMatch))
+        if (string.IsNullOrWhiteSpace(ifMatch) || ifMatch.Trim() == "*")
         {
-            return null;
+            return IfMatchResult.Missing;
         }
 
-        var tag = ifMatch.Trim();
-        if (tag.StartsWith("W/", StringComparison.Ordinal))
+        var expected = Format(current);
+        foreach (var raw in ifMatch.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            tag = tag[2..]; // a weak tag compares weakly; a rowversion has no weaker form, so take it as is
+            if (string.Equals(raw, expected, StringComparison.Ordinal))
+            {
+                return IfMatchResult.Matches;
+            }
         }
 
-        tag = tag.Trim('"');
-        try
-        {
-            return Convert.FromBase64String(tag);
-        }
-        catch (FormatException)
-        {
-            return [];
-        }
+        return IfMatchResult.Stale;
     }
 }

@@ -1,5 +1,7 @@
 using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using Payment.Application.Schedules;
 using Payment.Domain.Schedules;
 using Payment.TestInfrastructure;
 
@@ -14,8 +16,12 @@ public sealed class OptimisticConcurrencyTests(SqlServerFixture sqlServer) : Api
 {
     private static readonly DateOnly FirstDate = new(2027, 1, 15);
 
-    protected override TimeProvider Time { get; } =
-        new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 15, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 1, 15, 0, 0, TimeSpan.Zero));
+
+    protected override TimeProvider Time => _clock;
+
+    protected override IReadOnlyDictionary<string, string?> Settings =>
+        new Dictionary<string, string?> { ["Outbox:PollInterval"] = "01:00:00" };
 
     /// <summary>The lost edit of phase 6: both operators opened the instalment at the same version.</summary>
     [Fact]
@@ -63,19 +69,92 @@ public sealed class OptimisticConcurrencyTests(SqlServerFixture sqlServer) : Api
             200m,
             ifMatch: instalment.Version
         );
-        var etag = first.Headers.ETag?.ToString();
-        var body = (await ReadScheduleResponseAsync(first)).Instalments.Single(i => i.Id == instalment.Id);
+        var newVersion = (await ReadScheduleResponseAsync(first))
+            .Instalments.Single(i => i.Id == instalment.Id)
+            .Version;
         using var second = await PutInstalmentAsync(
             obligationId,
             instalment.Id,
             instalment.DueDate,
             150m,
-            ifMatch: etag
+            ifMatch: newVersion
         );
 
-        Assert.NotEqual(instalment.Version, etag);
-        Assert.Equal(body.Version, etag);
+        Assert.NotEqual(instalment.Version, newVersion);
+        Assert.Null(first.Headers.ETag); // the body is the whole schedule: its versions are inside it
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_list_of_tags_matches_if_one_of_them_is_current()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var instalment = (await CreateScheduleAsync(obligationId, 4, FirstDate)).Instalments[1];
+
+        using var response = await PutInstalmentAsync(
+            obligationId,
+            instalment.Id,
+            instalment.DueDate,
+            200m,
+            ifMatch: $"\"AAAAAAAAAAE=\", {instalment.Version}"
+        );
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("weak")]
+    [InlineData("unquoted")]
+    public async Task Only_a_quoted_strong_tag_matches(string form)
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var instalment = (await CreateScheduleAsync(obligationId, 4, FirstDate)).Instalments[1];
+        var tag = form == "weak" ? "W/" + instalment.Version : instalment.Version.Trim('"');
+
+        using var response = await PutInstalmentAsync(
+            obligationId,
+            instalment.Id,
+            instalment.DueDate,
+            200m,
+            ifMatch: tag
+        );
+
+        Assert.Equal(HttpStatusCode.PreconditionFailed, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_scheduled_debit_that_started_makes_an_open_edit_or_cancel_stale()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var first = (await CreateScheduleAsync(obligationId, 4, FirstDate)).Instalments[0];
+        using (var mandate = await PostMandateAsync(obligationId, "6789"))
+        {
+            Assert.True(mandate.IsSuccessStatusCode);
+        }
+
+        _clock.SetUtcNow(new DateTimeOffset(2027, 1, 15, 15, 0, 0, TimeSpan.Zero));
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var debits = scope.ServiceProvider.GetRequiredService<ScheduledDebits>();
+            var due = Assert.Single(await debits.FindDueAsync(Ct), d => d.ObligationId == obligationId);
+            Assert.Equal(CollectionOutcome.Charged, await debits.CollectAsync(due, Ct));
+        }
+
+        using var edit = await PutInstalmentAsync(
+            obligationId,
+            first.Id,
+            new DateOnly(2027, 2, 1),
+            250m,
+            ifMatch: first.Version
+        );
+        using var cancel = await CancelInstalmentAsync(obligationId, first.Id, ifMatch: first.Version);
+
+        // Stale (412), not "not planned" (409): the operator is told they are looking at an old version.
+        Assert.Equal(HttpStatusCode.PreconditionFailed, edit.StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, cancel.StatusCode);
+        var stored = (await ReadScheduleAsync(obligationId)).Instalments.Single(i => i.Id == first.Id);
+        Assert.Equal(InstalmentStatus.Charging, stored.Status);
+        Assert.Equal(250m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
     }
 
     [Fact]
@@ -112,6 +191,7 @@ public sealed class OptimisticConcurrencyTests(SqlServerFixture sqlServer) : Api
 
     [Theory]
     [InlineData(null, false, HttpStatusCode.PreconditionRequired, "if_match_required")]
+    [InlineData("*", true, HttpStatusCode.PreconditionRequired, "if_match_required")] // names no version
     [InlineData("\"not-base64!\"", true, HttpStatusCode.PreconditionFailed, "version_mismatch")]
     [InlineData("\"AAAAAAAAAAE=\"", true, HttpStatusCode.PreconditionFailed, "version_mismatch")]
     public async Task A_change_without_a_valid_current_version_is_refused(

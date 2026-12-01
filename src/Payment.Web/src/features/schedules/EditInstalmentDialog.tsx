@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
-import { earliestDueDate, useChangeInstalment, type Instalment } from './api'
+import { earliestDueDate, isEditable, useChangeInstalment, type Instalment } from './api'
 
 // The same amount rule as a payment: a string all the way into the JSON body, never a float.
 const AMOUNT_PATTERN = /^(0|[1-9]\d{0,14})(\.\d{1,2})?$/
@@ -36,8 +36,8 @@ interface Props {
 
 /**
  * Moves an instalment and/or changes its amount. The server checks the working day and that the plan stays
- * within what is owed. Phase 6: last write wins — the form is not checked against the version it was opened
- * on (phase 7 adds If-Match).
+ * within what is owed, and that the change is based on the current version (If-Match, ADR 0017): a change
+ * made meanwhile by someone else is shown as a conflict, never silently overwritten.
  */
 export function EditInstalmentDialog({ obligationId, instalment, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -50,7 +50,7 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
     getFieldState,
     getValues,
     clearErrors,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { dueDate: instalment.dueDate, amount: instalment.amount.toFixed(2) },
@@ -100,6 +100,15 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
   // holds later. A refresh while the dialog is open does not move it; only "Save mine anyway" does, knowingly.
   const [baseVersion, setBaseVersion] = useState(instalment.version)
   const conflict = change.error instanceof ApiError && change.error.status === 412
+  // A newer version that arrives before the operator has typed anything (e.g. the page's own refetch landing
+  // just after the dialog opened) is simply what they are editing: adopt it. Once they have typed, it is not.
+  const [seenVersion, setSeenVersion] = useState(instalment.version)
+  if (instalment.version !== seenVersion) {
+    setSeenVersion(instalment.version)
+    if (!isDirty && !conflict) setBaseVersion(instalment.version)
+  }
+  // After a 412 the cache still holds the old instalment until the refetch lands: show nothing stale meanwhile.
+  const conflictLoaded = conflict && instalment.version !== baseVersion
 
   async function save(values: FormValues, version: string) {
     try {
@@ -180,22 +189,22 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
         )}
         {conflict && (
           <div role="alert" className="conflict">
-            <p>
-              {instalment.updatedBy ?? 'The system'} changed this instalment while you were editing
-              it. It is now due {instalment.dueDate}, {formatMoney(instalment.amount)} (
-              {instalment.status}).
-            </p>
+            {conflictLoaded ? (
+              <p>
+                {instalment.updatedBy ?? 'The system'} changed this instalment while you were
+                editing it. It is now due {instalment.dueDate}, {formatMoney(instalment.amount)} (
+                {instalment.status}).
+              </p>
+            ) : (
+              <p>This instalment changed while you were editing it. Loading the current version…</p>
+            )}
             <div className="actions start">
               <button type="button" onClick={requestClose} disabled={busy}>
                 Discard my changes
               </button>
               <button
                 type="button"
-                disabled={
-                  busy ||
-                  instalment.version === baseVersion ||
-                  (instalment.status !== 'Planned' && instalment.status !== 'Missed')
-                }
+                disabled={busy || !conflictLoaded || !isEditable(instalment.status)}
                 onClick={() => void saveAnyway()}
               >
                 Save mine anyway

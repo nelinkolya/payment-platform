@@ -157,7 +157,8 @@ export function useChangeInstalment() {
         {
           method: 'PUT',
           json: `{"dueDate":${JSON.stringify(input.dueDate)},"amount":${input.amount}}`,
-          headers: { 'If-Match': input.version },
+          // Without a version (e.g. an old stored answer) send none: the server says 428, not a bogus 412.
+          headers: input.version ? { 'If-Match': input.version } : {},
         },
       ),
     onSuccess: store,
@@ -171,7 +172,7 @@ export function useCancelInstalment() {
     mutationFn: (input: { obligationId: number; instalmentId: string; version: string }) =>
       apiRequest<Schedule>(
         `/api/obligations/${input.obligationId}/schedule/instalments/${input.instalmentId}/cancel`,
-        { method: 'POST', headers: { 'If-Match': input.version } },
+        { method: 'POST', headers: input.version ? { 'If-Match': input.version } : {} },
       ),
     onSuccess: store,
     onError: refreshOnConflict,

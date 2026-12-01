@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import type { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
@@ -448,5 +448,38 @@ describe('Obligation page: edge cases', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(sent).toEqual(['"v-2-1"', '"v-2-2"'])
     expect(within(table).getAllByRole('row')[2]).toHaveTextContent('$100.00')
+  })
+
+  it('until the current version has loaded, the conflict panel shows nothing stale and cannot overwrite', async () => {
+    const user = renderPage(makeSchedule(fourOf250()))
+    // After renderPage: its own handlers are registered later and would otherwise take precedence.
+    let conflicted = false
+    server.use(
+      http.get('/api/obligations/1/schedule', async () => {
+        if (conflicted) await delay(300) // the refetch after the 412 is slow
+        return HttpResponse.json(state.schedule)
+      }),
+      http.put('/api/obligations/1/schedule/instalments/inst-2', () => {
+        conflicted = true
+        state.schedule = makeSchedule([
+          instalment(1),
+          instalment(2, { amount: 120, updatedBy: 'bob', version: '"v-2-2"' }),
+          instalment(3),
+          instalment(4),
+        ])
+        return HttpResponse.json({ status: 412, code: 'version_mismatch' }, { status: 412 })
+      }),
+    )
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(await within(dialog).findByText(/Loading the current version/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Save mine anyway' })).toBeDisabled()
+    expect(await within(dialog).findByText(/bob changed this instalment/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Save mine anyway' })).toBeEnabled()
   })
 })
