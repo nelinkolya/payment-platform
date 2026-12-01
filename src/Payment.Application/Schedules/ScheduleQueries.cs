@@ -57,20 +57,21 @@ public sealed class ScheduleQueries(PaymentsDbContext db, ICurrentIdentity ident
     )
     {
         ArgumentNullException.ThrowIfNull(db);
-        var schedule = await db
-            .PaymentSchedules.AsNoTracking()
-            .Include(s => s.Instalments)
-            .SingleOrDefaultAsync(s => s.Id == scheduleId && s.PartnerId == partnerId, cancellationToken);
-        if (schedule is null)
+        // One statement, one snapshot (READ COMMITTED SNAPSHOT): the schedule and the outstanding amount it is
+        // measured against come from the same moment. Two queries could straddle a payment's completion and
+        // show a trimmed-looking gap, or a negative "unscheduled" amount, that never existed.
+        var row = await (
+            from s in db.PaymentSchedules.AsNoTracking().Include(s => s.Instalments)
+            join o in db.Obligations.AsNoTracking() on s.ObligationId equals o.Id
+            where s.Id == scheduleId && s.PartnerId == partnerId
+            select new { Schedule = s, o.OutstandingAmount }
+        ).SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
         {
             return null;
         }
 
-        var outstanding = await db
-            .Obligations.AsNoTracking()
-            .Where(o => o.Id == schedule.ObligationId)
-            .Select(o => o.OutstandingAmount)
-            .SingleAsync(cancellationToken);
+        var (schedule, outstanding) = (row.Schedule, row.OutstandingAmount);
         var operators = await db
             .Operators.AsNoTracking()
             .Where(o => o.PartnerId == partnerId)
@@ -111,5 +112,8 @@ internal static class BusinessCalendarLoading
     public static async Task<BusinessCalendar> LoadCalendarAsync(
         this PaymentsDbContext db,
         CancellationToken cancellationToken
-    ) => new(await db.BankHolidays.AsNoTracking().Select(h => h.Date).ToListAsync(cancellationToken));
+    ) =>
+        BusinessCalendar.FromHolidays(
+            await db.BankHolidays.AsNoTracking().Select(h => h.Date).ToListAsync(cancellationToken)
+        );
 }

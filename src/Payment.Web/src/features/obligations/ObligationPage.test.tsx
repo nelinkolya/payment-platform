@@ -5,7 +5,7 @@ import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/render'
 import { obligation, server } from '../../test/server'
-import type { Instalment, Schedule } from '../schedules/api'
+import { earliestDueDate, type Instalment, type Schedule } from '../schedules/api'
 import { ObligationPage } from './ObligationPage'
 
 function instalment(sequence: number, overrides: Partial<Instalment> = {}): Instalment {
@@ -210,5 +210,61 @@ describe('Obligation page: payment schedule', () => {
     const row = (await screen.findByText('Cancelled')).closest('tr')!
     expect(within(row).queryByRole('button')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Schedule totals')).toHaveTextContent('Not scheduled$250.00')
+  })
+
+  it('after a conflict shows the server’s schedule instead of the stale one', async () => {
+    let reads = 0
+    server.use(
+      http.get('/api/obligations/1', () => HttpResponse.json(obligation)),
+      http.get('/api/obligations/1/schedule', () => {
+        reads++
+        // The second read: an early repayment trimmed the schedule meanwhile.
+        return HttpResponse.json(
+          reads === 1
+            ? makeSchedule(fourOf250())
+            : makeSchedule([
+                instalment(1),
+                instalment(2, { amount: 150 }),
+                instalment(3, { status: 'Removed' }),
+                instalment(4, { status: 'Removed' }),
+              ]),
+        )
+      }),
+      http.put('/api/obligations/1/schedule/instalments/inst-2', () =>
+        HttpResponse.json(
+          {
+            status: 409,
+            code: 'schedule_exceeds_outstanding',
+            detail: 'Planned would exceed 400.',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    renderInApp(
+      <Routes>
+        <Route path="/obligations/:id" element={<ObligationPage />} />
+      </Routes>,
+      { url: '/obligations/1' },
+    )
+    const table = await screen.findByRole('table', { name: 'Instalments' })
+    await user.click(
+      within(within(table).getAllByRole('row')[2]).getByRole('button', { name: 'Edit' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Instalment 2' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    expect(await within(dialog).findByText('Planned would exceed 400.')).toBeInTheDocument()
+    await waitFor(() => expect(within(table).getAllByText('Removed')).toHaveLength(2))
+    expect(reads).toBe(2)
+  })
+})
+
+describe('earliestDueDate', () => {
+  it('is tomorrow in New York, not in UTC', () => {
+    // 04:30 UTC on 1 Dec is still 30 Nov in New York: the earliest due date is 1 Dec.
+    expect(earliestDueDate(new Date('2026-12-01T04:30:00Z'))).toBe('2026-12-01')
+    expect(earliestDueDate(new Date('2026-12-31T20:00:00Z'))).toBe('2027-01-01')
   })
 })

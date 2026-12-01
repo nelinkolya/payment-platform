@@ -16,7 +16,7 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201194642_PaymentSchedules";
+    public override string LastMigrationId => "20261201200215_PaymentSchedules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1285,6 +1285,8 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ObligationId")
                     .IsUnique();
 
+                b.HasIndex("PartnerId");
+
                 b.ToTable("PaymentSchedules");
             });
 
@@ -1492,6 +1494,12 @@ partial class PaymentsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Payment.Domain.Obligations.Obligation", null)
                     .WithMany()
                     .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

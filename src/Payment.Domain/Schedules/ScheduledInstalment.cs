@@ -103,7 +103,7 @@ public sealed class ScheduledInstalment
         return Money.Zero;
     }
 
-    private void EnsurePlanned()
+    internal void EnsurePlanned()
     {
         if (Status != InstalmentStatus.Planned)
         {

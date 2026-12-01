@@ -25,6 +25,7 @@ internal sealed class PaymentScheduleConfiguration : IEntityTypeConfiguration<Pa
         builder.ToTable("PaymentSchedules");
         builder.Property(s => s.Id).ValueGeneratedNever();
         builder.HasOne<Obligation>().WithMany().HasForeignKey(s => s.ObligationId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Partner>().WithMany().HasForeignKey(s => s.PartnerId).OnDelete(DeleteBehavior.Restrict);
         builder
             .HasOne<Operator>()
             .WithMany()

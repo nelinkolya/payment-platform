@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Payment.Application.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201194642_PaymentSchedules : Migration
+public partial class _20261201200215_PaymentSchedules : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -48,6 +48,12 @@ public partial class _20261201194642_PaymentSchedules : Migration
                     name: "FK_PaymentSchedules_Operators_CreatedByOperatorId",
                     column: x => x.CreatedByOperatorId,
                     principalTable: "Operators",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Restrict);
+                table.ForeignKey(
+                    name: "FK_PaymentSchedules_Partners_PartnerId",
+                    column: x => x.PartnerId,
+                    principalTable: "Partners",
                     principalColumn: "Id",
                     onDelete: ReferentialAction.Restrict);
             });
@@ -211,6 +217,11 @@ public partial class _20261201194642_PaymentSchedules : Migration
             table: "PaymentSchedules",
             column: "ObligationId",
             unique: true);
+
+        migrationBuilder.CreateIndex(
+            name: "IX_PaymentSchedules_PartnerId",
+            table: "PaymentSchedules",
+            column: "PartnerId");
 
         migrationBuilder.CreateIndex(
             name: "IX_ScheduledInstalments_ScheduleId_Sequence",

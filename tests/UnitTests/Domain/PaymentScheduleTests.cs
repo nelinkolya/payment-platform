@@ -16,12 +16,10 @@ public sealed class PaymentScheduleTests
 
     // Enough of 2027–2028 for the dates below: New Year's Day 2027 (Fri), Washington's Birthday (Mon 15 Feb),
     // Memorial Day (Mon 31 May); one 2028 row so that the year is covered.
-    private static readonly BusinessCalendar Calendar = new([
-        new DateOnly(2027, 1, 1),
-        new DateOnly(2027, 2, 15),
-        new DateOnly(2027, 5, 31),
-        new DateOnly(2028, 1, 1),
-    ]);
+    private static readonly BusinessCalendar Calendar = new(
+        [new DateOnly(2027, 1, 1), new DateOnly(2027, 2, 15), new DateOnly(2027, 5, 31), new DateOnly(2028, 1, 1)],
+        [2027, 2028]
+    );
 
     private static Money Usd(decimal amount) => Money.FromDecimal(amount);
 
@@ -278,6 +276,28 @@ public sealed class PaymentScheduleTests
         var error = Assert.Throws<DomainException>(() =>
             schedule.CancelInstalment(schedule.Instalments[3].Id, Alice, Now)
         );
+        Assert.Equal("instalment_not_planned", error.Code);
+    }
+
+    [Fact]
+    public void Editing_a_removed_instalment_says_so_before_judging_the_new_values()
+    {
+        var schedule = Create(NewObligation(1000m), 4, new DateOnly(2027, 1, 15));
+        schedule.FitTo(Usd(750m), Now); // instalment 4 removed
+
+        var error = Assert.Throws<DomainException>(() =>
+            schedule.ChangeInstalment(
+                schedule.Instalments[3].Id,
+                new DateOnly(2027, 1, 16), // a Saturday: would be not_a_business_day
+                Usd(250m),
+                Usd(1000m),
+                Today,
+                Calendar,
+                Alice,
+                Now
+            )
+        );
+
         Assert.Equal("instalment_not_planned", error.Code);
     }
 

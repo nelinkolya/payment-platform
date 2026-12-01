@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
 import { isUnknownOutcome } from '../payments/api'
-import { businessToday, useCreateSchedule, type CreateScheduleInput } from './api'
+import { earliestDueDate, useCreateSchedule, type CreateScheduleInput } from './api'
 
 const schema = z.object({
   instalmentCount: z
@@ -93,7 +93,7 @@ export function CreateScheduleForm({ obligationId }: { obligationId: number }) {
           First due date
           <input
             type="date"
-            min={businessToday()}
+            min={earliestDueDate()}
             {...register('firstDueDate')}
             aria-invalid={errors.firstDueDate ? true : undefined}
           />

@@ -12,8 +12,8 @@ using Payment.Application.Persistence;
 namespace Payment.Application.Persistence.Migrations;
 
 [DbContext(typeof(PaymentsDbContext))]
-[Migration("20261201194642_PaymentSchedules")]
-partial class _20261201194642_PaymentSchedules
+[Migration("20261201200215_PaymentSchedules")]
+partial class _20261201200215_PaymentSchedules
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1283,6 +1283,8 @@ partial class _20261201194642_PaymentSchedules
                 b.HasIndex("ObligationId")
                     .IsUnique();
 
+                b.HasIndex("PartnerId");
+
                 b.ToTable("PaymentSchedules");
             });
 
@@ -1490,6 +1492,12 @@ partial class _20261201194642_PaymentSchedules
                 b.HasOne("Payment.Domain.Obligations.Obligation", null)
                     .WithMany()
                     .HasForeignKey("ObligationId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Payment.Domain.Partners.Partner", null)
+                    .WithMany()
+                    .HasForeignKey("PartnerId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

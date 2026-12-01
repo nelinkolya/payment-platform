@@ -113,7 +113,7 @@ internal sealed partial class ApplicationExceptionHandler(
             ),
             DomainException domain when BadRequestCodes.Contains(domain.Code) => Problem(
                 StatusCodes.Status400BadRequest,
-                "Bad request",
+                domain.Code == "invalid_amount" ? "Invalid amount" : "Bad request",
                 domain.Message,
                 domain.Code
             ),

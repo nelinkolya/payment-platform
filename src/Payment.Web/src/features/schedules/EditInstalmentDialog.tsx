@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
-import { businessToday, useChangeInstalment, type Instalment } from './api'
+import { earliestDueDate, useChangeInstalment, type Instalment } from './api'
 
 // The same amount rule as a payment: a string all the way into the JSON body, never a float.
 const AMOUNT_PATTERN = /^(0|[1-9]\d{0,14})(\.\d{1,2})?$/
@@ -101,7 +101,7 @@ export function EditInstalmentDialog({ obligationId, instalment, onClose }: Prop
             Due date
             <input
               type="date"
-              min={businessToday()}
+              min={earliestDueDate()}
               {...register('dueDate')}
               aria-invalid={errors.dueDate ? true : undefined}
             />

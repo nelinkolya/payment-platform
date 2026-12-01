@@ -131,6 +131,8 @@ public sealed class PaymentSchedule
     {
         ArgumentNullException.ThrowIfNull(calendar);
         var instalment = Find(instalmentId);
+        // Its state first: an instalment that cannot be edited at all should say so before any value is judged.
+        instalment.EnsurePlanned();
 
         if (!amount.IsPositive)
         {
@@ -146,7 +148,7 @@ public sealed class PaymentSchedule
             );
         }
 
-        var others = PlannedAmount - (instalment.Status == InstalmentStatus.Planned ? instalment.Amount : Money.Zero);
+        var others = PlannedAmount - instalment.Amount;
         if (others + amount > outstanding)
         {
             throw new DomainException(

@@ -67,18 +67,32 @@ export interface CreateScheduleInput {
   idempotencyKey: string
 }
 
-function useStoreSchedule() {
+/** Puts a schedule from a mutation's response into the cache, and refreshes it after a conflict. */
+function useScheduleCache() {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
-  return (schedule: Schedule) => {
-    if (partner) {
-      queryClient.setQueryData(scheduleKeys.detail(partner, schedule.obligationId), schedule)
-    }
+  return {
+    store: (schedule: Schedule) => {
+      if (partner) {
+        queryClient.setQueryData(scheduleKeys.detail(partner, schedule.obligationId), schedule)
+      }
+    },
+    /**
+     * A 409 means the schedule on screen is out of date (another operator created it, an early repayment
+     * trimmed it): show the server's version instead of the one that caused the conflict.
+     */
+    refreshOnConflict: (error: Error, input: { obligationId: number }) => {
+      if (partner && error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({
+          queryKey: scheduleKeys.detail(partner, input.obligationId),
+        })
+      }
+    },
   }
 }
 
 export function useCreateSchedule() {
-  const store = useStoreSchedule()
+  const { store, refreshOnConflict } = useScheduleCache()
   return useMutation({
     mutationFn: (input: CreateScheduleInput) =>
       apiRequest<Schedule>(`/api/obligations/${input.obligationId}/schedule`, {
@@ -93,6 +107,7 @@ export function useCreateSchedule() {
     retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
     retryDelay: 300,
     onSuccess: store,
+    onError: refreshOnConflict,
   })
 }
 
@@ -110,7 +125,7 @@ export interface ChangeInstalmentInput {
  * change another operator made in between. The operator decides.
  */
 export function useChangeInstalment() {
-  const store = useStoreSchedule()
+  const { store, refreshOnConflict } = useScheduleCache()
   return useMutation({
     mutationFn: (input: ChangeInstalmentInput) =>
       apiRequest<Schedule>(
@@ -121,11 +136,12 @@ export function useChangeInstalment() {
         },
       ),
     onSuccess: store,
+    onError: refreshOnConflict,
   })
 }
 
 export function useCancelInstalment() {
-  const store = useStoreSchedule()
+  const { store, refreshOnConflict } = useScheduleCache()
   return useMutation({
     mutationFn: (input: { obligationId: number; instalmentId: string }) =>
       apiRequest<Schedule>(
@@ -133,11 +149,18 @@ export function useCancelInstalment() {
         { method: 'POST' },
       ),
     onSuccess: store,
+    onError: refreshOnConflict,
   })
 }
 
-/** Today's business date (America/New_York, spec §6) as YYYY-MM-DD: the earliest a date may not be. */
-export function businessToday(now: Date = new Date()): string {
+/**
+ * The earliest date a due date may have (YYYY-MM-DD): tomorrow's business date in America/New_York (spec §6),
+ * because a due date must be after today. Only a hint for the date picker; the server decides.
+ */
+export function earliestDueDate(now: Date = new Date()): string {
   // en-CA formats as YYYY-MM-DD.
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now)
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(now)
+  const next = new Date(`${today}T00:00:00Z`)
+  next.setUTCDate(next.getUTCDate() + 1)
+  return next.toISOString().slice(0, 10)
 }

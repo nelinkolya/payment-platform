@@ -9,13 +9,16 @@ public sealed class BusinessCalendarTests
 {
     // 2027: New Year's Day Fri 1 Jan, MLK Mon 18 Jan, Independence Day observed Mon 5 Jul, Christmas Sat 25 Dec.
     // 2028: New Year's Day Sat 1 Jan: the Fed stays open on Fri 31 Dec 2027.
-    private static readonly BusinessCalendar Calendar = new([
-        new DateOnly(2027, 1, 1),
-        new DateOnly(2027, 1, 18),
-        new DateOnly(2027, 7, 5),
-        new DateOnly(2027, 12, 25),
-        new DateOnly(2028, 1, 1),
-    ]);
+    private static readonly BusinessCalendar Calendar = new(
+        [
+            new DateOnly(2027, 1, 1),
+            new DateOnly(2027, 1, 18),
+            new DateOnly(2027, 7, 5),
+            new DateOnly(2027, 12, 25),
+            new DateOnly(2028, 1, 1),
+        ],
+        [2027, 2028]
+    );
 
     [Theory]
     [InlineData("2027-01-04", "2027-01-04")] // a Monday that is a working day stays
@@ -44,9 +47,33 @@ public sealed class BusinessCalendarTests
     [Fact]
     public void Rolling_into_a_year_without_data_is_refused()
     {
-        var calendar = new BusinessCalendar([new DateOnly(2027, 12, 31)]); // Friday, a holiday here
+        var calendar = new BusinessCalendar([new DateOnly(2027, 12, 31)], [2027]); // Friday, a holiday here
         var error = Assert.Throws<DomainException>(() => calendar.OnOrNextBusinessDay(new DateOnly(2027, 12, 31)));
         Assert.Equal("calendar_not_available", error.Code);
+    }
+
+    [Fact]
+    public void A_year_counts_as_known_only_with_all_eleven_federal_holidays()
+    {
+        DateOnly[] full2027 =
+        [
+            new(2027, 1, 1),
+            new(2027, 1, 18),
+            new(2027, 2, 15),
+            new(2027, 5, 31),
+            new(2027, 6, 19),
+            new(2027, 7, 5),
+            new(2027, 9, 6),
+            new(2027, 10, 11),
+            new(2027, 11, 11),
+            new(2027, 11, 25),
+            new(2027, 12, 25),
+        ];
+        // A one-off closure added for 2028 must not make the rest of 2028 look known.
+        var calendar = BusinessCalendar.FromHolidays([.. full2027, new DateOnly(2028, 3, 1)]);
+
+        Assert.True(calendar.Covers(new DateOnly(2027, 3, 1)));
+        Assert.False(calendar.Covers(new DateOnly(2028, 5, 1)));
     }
 
     [Fact]

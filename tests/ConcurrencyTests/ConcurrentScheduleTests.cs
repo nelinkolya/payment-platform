@@ -81,6 +81,37 @@ public sealed class ConcurrentScheduleTests(SqlServerFixture sqlServer) : ApiTes
         Assert.Equal(200m, stored.Instalments.Single(i => i.Id == third.Id).Amount.Amount);
     }
 
+    /// <summary>
+    /// 1000 outstanding, a 300 payment in flight. The schedule's creation is stopped right before it inserts,
+    /// after it has read the outstanding amount; the payment's webhook arrives in that gap. With the lock the
+    /// webhook waits and then trims the new schedule to 700. Without it the webhook finds no schedule to trim,
+    /// and the creation then inserts 4 × 250 = 1000 planned against 700 owed.
+    /// </summary>
+    [Fact]
+    public async Task A_payment_succeeding_while_a_schedule_is_created_waits_for_it_and_then_trims_it()
+    {
+        var obligationId = await CreateObligationAsync(1000m);
+        var payment = await CreatePaymentAsync(obligationId, 300m);
+
+        var hold = Factory.Commands.HoldBefore(null, command =>
+            command.CommandText.Contains("INSERT INTO [PaymentSchedules]", StringComparison.Ordinal)
+        );
+        var create = PostScheduleAsync(obligationId, 4, FirstDate);
+        await hold.Reached.Task.WaitAsync(Wait, Ct);
+
+        var webhook = SendWebhookAsync(payment.Id, "succeeded");
+        await WaitUntilAsync(async () => webhook.IsCompleted || await BlockedRequestsAsync() > 0);
+
+        hold.Release.SetResult();
+        using var created = await create.WaitAsync(Wait, Ct);
+        using var completed = await webhook.WaitAsync(Wait, Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, completed.StatusCode);
+        Assert.Equal(700m, (await ReadObligationAsync(obligationId)).OutstandingAmount.Amount);
+        Assert.Equal(700m, (await ReadScheduleAsync(obligationId)).PlannedAmount.Amount);
+    }
+
     [Fact]
     public async Task An_edit_after_a_payment_succeeded_is_checked_against_what_is_outstanding_now()
     {
