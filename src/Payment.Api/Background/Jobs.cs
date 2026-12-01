@@ -156,6 +156,7 @@ public sealed partial class CollectionJob(IServiceScopeFactory scopes, ILogger<C
 #pragma warning restore CA1031
             {
                 LogFailed(logger, ex, instalment.InstalmentId);
+                outcomes[CollectionOutcome.Error] = outcomes.GetValueOrDefault(CollectionOutcome.Error) + 1;
             }
         }
 

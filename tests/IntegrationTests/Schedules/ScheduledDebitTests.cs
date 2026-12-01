@@ -4,8 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Payment.Api.Background;
+using Payment.Application.Abstractions;
 using Payment.Application.Identities;
 using Payment.Application.Mandates;
+using Payment.Application.Messaging;
 using Payment.Application.Payments;
 using Payment.Application.Persistence;
 using Payment.Application.Schedules;
@@ -28,6 +30,10 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 1, 15, 0, 0, TimeSpan.Zero));
 
     protected override TimeProvider Time => _clock;
+
+    // The worker must not dispatch on its own: the tests dispatch the job's messages themselves.
+    protected override IReadOnlyDictionary<string, string?> Settings =>
+        new Dictionary<string, string?> { ["Outbox:PollInterval"] = "01:00:00" };
 
     [Fact]
     public async Task A_due_instalment_is_debited_under_the_mandate_and_paid_when_the_debit_succeeds()
@@ -169,9 +175,155 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
 
         var outcomes = await RunJobAsync();
 
-        Assert.Equal(1, outcomes.GetValueOrDefault(CollectionOutcome.InsufficientAvailable));
+        // Not even picked: an instalment that does not fit now would otherwise head every batch.
+        Assert.Equal(0, outcomes.GetValueOrDefault(CollectionOutcome.Charged));
         Assert.Equal(InstalmentStatus.Planned, await InstalmentStatusAsync(schedule.Instalments[0].Id));
         Assert.Equal(900m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
+    }
+
+    [Fact]
+    public async Task A_debit_the_provider_refuses_for_a_revoked_mandate_misses_the_instalment_and_frees_the_money()
+    {
+        var (obligationId, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        Provider.RejectAll("mandate_revoked"); // revoked at the provider before our revocation got there
+        _clock.SetUtcNow(OnFirstDueDate);
+
+        await RunJobAsync();
+
+        var debit = await PaymentOfAsync(schedule.Instalments[0].Id, includeFailed: true);
+        Assert.Equal((PaymentStatus.Failed, "mandate_revoked"), (debit.Status, debit.FailureReason));
+        Assert.Equal(InstalmentStatus.Missed, await InstalmentStatusAsync(schedule.Instalments[0].Id));
+        Assert.Equal(0m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
+    }
+
+    [Fact]
+    public async Task A_debit_without_an_answer_keeps_its_instalment_charging_and_its_reservation()
+    {
+        var (obligationId, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        Provider.BeUnavailable();
+        _clock.SetUtcNow(OnFirstDueDate);
+
+        await RunJobAsync();
+
+        var debit = await PaymentOfAsync(schedule.Instalments[0].Id);
+        Assert.Equal(PaymentStatus.Unknown, debit.Status); // the provider may have taken it: not Failed
+        Assert.Equal(InstalmentStatus.Charging, await InstalmentStatusAsync(schedule.Instalments[0].Id));
+        Assert.Equal(250m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
+        Assert.Equal(0, (await RunJobAsync()).GetValueOrDefault(CollectionOutcome.Charged)); // not debited again
+    }
+
+    [Fact]
+    public async Task A_debit_failed_by_reconciliation_misses_its_instalment()
+    {
+        var (_, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        Provider.BeUnavailable();
+        _clock.SetUtcNow(OnFirstDueDate);
+        await RunJobAsync();
+        var debit = await PaymentOfAsync(schedule.Instalments[0].Id);
+
+        // Reconciliation's "the provider has no record" ends it through PaymentCompletion (ADR 0007 §4).
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PaymentCompletion>()
+                .CompleteAsync(debit.Id, false, null, "provider_has_no_record", Ct);
+        }
+
+        Assert.Equal(InstalmentStatus.Missed, await InstalmentStatusAsync(schedule.Instalments[0].Id));
+    }
+
+    [Fact]
+    public async Task A_late_duplicate_webhook_changes_nothing_once_the_instalment_is_paid()
+    {
+        var (obligationId, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        _clock.SetUtcNow(OnFirstDueDate);
+        await RunJobAsync();
+        var debit = await PaymentOfAsync(schedule.Instalments[0].Id);
+        using (await SendWebhookAsync(debit.Id, "succeeded")) { }
+
+        using (var duplicate = await SendWebhookAsync(debit.Id, "succeeded"))
+        using (
+            var contradicting = await SendWebhookAsync(
+                debit.Id,
+                "declined",
+                "insufficient_funds",
+                eventId: "late-decline"
+            )
+        )
+        {
+            Assert.Equal(HttpStatusCode.NoContent, duplicate.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, contradicting.StatusCode);
+        }
+
+        Assert.Equal(InstalmentStatus.Paid, await InstalmentStatusAsync(schedule.Instalments[0].Id));
+        Assert.Equal(750m, (await ReadObligationAsync(obligationId)).OutstandingAmount.Amount);
+    }
+
+    [Fact]
+    public async Task A_refusal_after_a_send_that_may_have_reached_the_provider_is_not_taken_as_final()
+    {
+        // The process died after the provider accepted, before the answer was recorded: the message was sent
+        // (SentAt) but no attempt was counted. The retry is refused (e.g. a simulated 400): that proves nothing.
+        var (obligationId, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        _clock.SetUtcNow(OnFirstDueDate);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<CollectionJob>().RunAsync(Ct); // queued, not sent
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            await db
+                .OutboxMessages.Where(m => m.ProcessedAt == null && m.Type == OutboxMessage.SubmitPayment)
+                .ExecuteUpdateAsync(u => u.SetProperty(m => m.SentAt, DateTimeOffset.UtcNow), Ct);
+        }
+
+        Provider.RejectAll("provider_rejected_400");
+        await RunJobAsync();
+
+        var debit = await PaymentOfAsync(schedule.Instalments[0].Id);
+        Assert.Equal(PaymentStatus.Unknown, debit.Status); // not Failed: the reservation stays
+        Assert.Equal(InstalmentStatus.Charging, await InstalmentStatusAsync(schedule.Instalments[0].Id));
+        Assert.Equal(250m, (await ReadObligationAsync(obligationId)).ReservedAmount.Amount);
+    }
+
+    [Fact]
+    public async Task The_database_allows_one_live_debit_per_instalment()
+    {
+        var (obligationId, mandate, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        _clock.SetUtcNow(OnFirstDueDate);
+        await RunJobAsync();
+        var instalmentId = schedule.Instalments[0].Id;
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        db.Payments.Add(
+            CustomerPayment.CreateScheduled(
+                AcmePartnerId,
+                obligationId,
+                4,
+                Payment.Domain.Money.FromDecimal(1m),
+                instalmentId,
+                mandate.Id,
+                DateTimeOffset.UtcNow
+            )
+        );
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(Ct));
+        Assert.True(SqlServerErrors.IsUniqueKeyViolation(error)); // UX_Payments_Instalment_Live
+
+        // A failed debit does not count: after the decline the instalment may be debited again.
+        db.ChangeTracker.Clear();
+        var live = await PaymentOfAsync(instalmentId);
+        using (await SendWebhookAsync(live.Id, "declined", "insufficient_funds")) { }
+        db.Payments.Add(
+            CustomerPayment.CreateScheduled(
+                AcmePartnerId,
+                obligationId,
+                4,
+                Payment.Domain.Money.FromDecimal(1m),
+                instalmentId,
+                mandate.Id,
+                DateTimeOffset.UtcNow
+            )
+        );
+        await db.SaveChangesAsync(Ct);
     }
 
     [Fact]
@@ -217,17 +369,45 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
         return (obligationId, mandate, schedule);
     }
 
+    /// <summary>Runs the job, then what the outbox worker would do next: submit the debits it queued.</summary>
     private async Task<Dictionary<CollectionOutcome, int>> RunJobAsync()
     {
-        await using var scope = Factory.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<CollectionJob>().RunAsync(Ct);
+        Dictionary<CollectionOutcome, int> outcomes;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            outcomes = await scope.ServiceProvider.GetRequiredService<CollectionJob>().RunAsync(Ct);
+        }
+
+        List<long> queued;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            queued = await db
+                .OutboxMessages.Where(m => m.ProcessedAt == null && m.Type == OutboxMessage.SubmitPayment)
+                .Select(m => m.Id)
+                .ToListAsync(Ct);
+        }
+
+        foreach (var id in queued)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OutboxDispatcher>().DispatchAsync(id, Ct);
+        }
+
+        return outcomes;
     }
 
-    private async Task<CustomerPayment> PaymentOfAsync(Guid instalmentId)
+    /// <summary>The instalment's live debit (or, with <paramref name="includeFailed"/>, its only one).</summary>
+    private async Task<CustomerPayment> PaymentOfAsync(Guid instalmentId, bool includeFailed = false)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
-        return await db.Payments.AsNoTracking().SingleAsync(p => p.InstalmentId == instalmentId, Ct);
+        return await db
+            .Payments.AsNoTracking()
+            .SingleAsync(
+                p => p.InstalmentId == instalmentId && (includeFailed || p.Status != PaymentStatus.Failed),
+                Ct
+            );
     }
 
     private async Task<int> DebitCountAsync(Guid instalmentId, bool includeFailed = false)

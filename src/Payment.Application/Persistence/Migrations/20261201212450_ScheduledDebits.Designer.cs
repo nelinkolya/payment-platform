@@ -12,8 +12,8 @@ using Payment.Application.Persistence;
 namespace Payment.Application.Persistence.Migrations;
 
 [DbContext(typeof(PaymentsDbContext))]
-[Migration("20261201211326_ScheduledDebits")]
-partial class _20261201211326_ScheduledDebits
+[Migration("20261201212450_ScheduledDebits")]
+partial class _20261201212450_ScheduledDebits
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -168,6 +168,9 @@ partial class _20261201211326_ScheduledDebits
 
                 b.Property<Guid?>("RefundId")
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("SentAt")
+                    .HasColumnType("datetimeoffset");
 
                 b.Property<string>("TraceParent")
                     .HasMaxLength(100)

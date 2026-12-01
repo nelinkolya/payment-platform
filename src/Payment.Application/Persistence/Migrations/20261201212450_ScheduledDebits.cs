@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Payment.Application.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261201211326_ScheduledDebits : Migration
+public partial class _20261201212450_ScheduledDebits : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -36,6 +36,12 @@ public partial class _20261201211326_ScheduledDebits : Migration
             name: "MandateId",
             table: "Payments",
             type: "uniqueidentifier",
+            nullable: true);
+
+        migrationBuilder.AddColumn<DateTimeOffset>(
+            name: "SentAt",
+            table: "OutboxMessages",
+            type: "datetimeoffset",
             nullable: true);
 
         migrationBuilder.InsertData(
@@ -121,5 +127,9 @@ public partial class _20261201211326_ScheduledDebits : Migration
         migrationBuilder.DropColumn(
             name: "MandateId",
             table: "Payments");
+
+        migrationBuilder.DropColumn(
+            name: "SentAt",
+            table: "OutboxMessages");
     }
 }

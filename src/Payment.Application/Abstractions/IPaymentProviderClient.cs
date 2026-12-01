@@ -10,13 +10,10 @@ public interface IPaymentProviderClient
     /// <see cref="ProviderUnavailableException"/> when there is none (timeout, 5xx, network error),
     /// because then the provider may or may not have taken the money.
     /// </summary>
-    Task<ProviderSubmission> SubmitAsync(Guid paymentId, Money amount, CancellationToken cancellationToken) =>
-        SubmitAsync(paymentId, amount, PaymentRouting.Standard, cancellationToken);
-
-    /// <summary>
-    /// The same, with how the payment travels: under a mandate (a scheduled debit, which the provider refuses
-    /// if the mandate was revoked) and/or on the faster route.
-    /// </summary>
+    /// <param name="routing">
+    /// How the payment travels: under a mandate (a scheduled debit, which the provider refuses if the mandate was
+    /// revoked) and/or on the faster route. Required, so a debit can never be sent without its mandate.
+    /// </param>
     Task<ProviderSubmission> SubmitAsync(
         Guid paymentId,
         Money amount,

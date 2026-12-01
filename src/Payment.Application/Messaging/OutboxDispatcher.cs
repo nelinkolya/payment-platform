@@ -124,6 +124,7 @@ public sealed partial class OutboxDispatcher(
         try
         {
             var routing = new PaymentRouting(payment.ProviderMandateId, payment.Faster);
+            await MarkSentAsync(message.Id, token);
             switch (await provider.SubmitAsync(paymentId, payment.Amount, routing, CancellationToken.None))
             {
                 case ProviderSubmission.Accepted accepted:
@@ -141,7 +142,7 @@ public sealed partial class OutboxDispatcher(
                 // ambiguous attempt (the payment is Unknown, or this is a retry), the money may already have
                 // moved: failing the payment now would release a reservation the provider is holding money for.
                 case ProviderSubmission.Rejected rejected
-                    when message.Attempts == 0 && payment.Status == PaymentStatus.Reserved:
+                    when message.IsFirstDelivery && payment.Status == PaymentStatus.Reserved:
                     await completion.CompleteAsync(paymentId, false, null, rejected.Reason, CancellationToken.None);
                     await MarkProcessedAsync(message.Id, token, error: null);
                     break;
@@ -208,6 +209,7 @@ public sealed partial class OutboxDispatcher(
 
         try
         {
+            await MarkSentAsync(message.Id, token);
             switch (
                 await provider.RefundAsync(refundId, refund.ProviderPaymentId, refund.Amount, CancellationToken.None)
             )
@@ -224,7 +226,7 @@ public sealed partial class OutboxDispatcher(
                     break;
 
                 case ProviderSubmission.Rejected rejected
-                    when message.Attempts == 0 && refund.Status == RefundStatus.Requested:
+                    when message.IsFirstDelivery && refund.Status == RefundStatus.Requested:
                     await refundCompletion.CompleteAsync(
                         refundId,
                         false,
@@ -275,6 +277,7 @@ public sealed partial class OutboxDispatcher(
 
         try
         {
+            await MarkSentAsync(message.Id, token);
             switch (await provider.RegisterMandateAsync(mandateId, mandate.AccountLast4, CancellationToken.None))
             {
                 case ProviderSubmission.Accepted accepted:
@@ -367,6 +370,13 @@ public sealed partial class OutboxDispatcher(
 
     private IQueryable<OutboxMessage> Owned(long messageId, Guid token) =>
         db.OutboxMessages.Where(m => m.Id == messageId && m.ClaimToken == token && m.ProcessedAt == null);
+
+    /// <summary>
+    /// Recorded before every provider call: if this process dies after the provider accepted but before the answer
+    /// is recorded, the next claim knows an attempt went out (<see cref="OutboxMessage.IsFirstDelivery"/>).
+    /// </summary>
+    private Task<int> MarkSentAsync(long messageId, Guid token) =>
+        Owned(messageId, token).ExecuteUpdateAsync(s => s.SetProperty(m => m.SentAt, time.GetUtcNow()));
 
     private Task<int> MarkProcessedAsync(long messageId, Guid token, string? error) =>
         Owned(messageId, token)

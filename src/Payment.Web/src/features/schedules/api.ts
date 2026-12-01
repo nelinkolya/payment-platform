@@ -45,6 +45,8 @@ export const scheduleKeys = {
     [...obligationKeys.all(partner), 'schedule', obligationId] as const,
 }
 
+const CHARGING_POLL_MS = 5_000
+
 /** The obligation's schedule, or null when it has none yet (404). */
 export function useSchedule(obligationId: number) {
   const partner = useIdentityStore((s) => s.identity?.partner)
@@ -61,6 +63,10 @@ export function useSchedule(obligationId: number) {
     enabled: partner !== undefined,
     // An early repayment trims the schedule in the background: refetch whenever the page opens.
     staleTime: 0,
+    // A scheduled debit in flight settles in the background (paid or missed): follow it, as the payments list
+    // does for its rows in flight. Live updates come with SignalR (phase 7).
+    refetchInterval: (query) =>
+      query.state.data?.instalments.some((i) => i.status === 'Charging') ? CHARGING_POLL_MS : false,
   })
 }
 

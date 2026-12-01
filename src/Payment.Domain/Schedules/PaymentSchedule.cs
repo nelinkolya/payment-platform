@@ -52,10 +52,6 @@ public sealed class PaymentSchedule
     /// </summary>
     public Money PlannedAmount => _instalments.Where(i => i.IsOpen).Aggregate(Money.Zero, (sum, i) => sum + i.Amount);
 
-    /// <summary>Planned instalments due on or before <paramref name="today"/>: what the scheduled debit collects.</summary>
-    public IEnumerable<ScheduledInstalment> DueOn(DateOnly today) =>
-        _instalments.Where(i => i.Status == InstalmentStatus.Planned && i.DueDate <= today).OrderBy(i => i.DueDate);
-
     /// <summary>The instalment's scheduled debit starts (phase 6c): it is Charging until the payment is final.</summary>
     public void StartCharge(Guid instalmentId, Guid paymentId, DateTimeOffset now) =>
         Find(instalmentId).StartCharge(paymentId, now);

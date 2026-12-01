@@ -40,7 +40,7 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         await _host.SimulateAsync(new SimulationSettings { FailNextRequests = 2, FailureStatusCode = 503 });
         var paymentId = Guid.NewGuid();
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, Ct);
+        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, PaymentRouting.Standard, Ct);
 
         var accepted = Assert.IsType<ProviderSubmission.Accepted>(result);
         Assert.Equal(3, (await _host.ReadSimulationAsync()).Stats.PaymentRequests);
@@ -61,7 +61,9 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         );
         var watch = Stopwatch.StartNew();
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(Guid.NewGuid(), Amount, Ct);
+        var result = await _host
+            .CreatePaymentApiClient()
+            .SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct);
 
         Assert.IsType<ProviderSubmission.Accepted>(result);
         Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(900), $"Retried after {watch.Elapsed}");
@@ -81,7 +83,7 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         );
         var paymentId = Guid.NewGuid();
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, Ct);
+        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, PaymentRouting.Standard, Ct);
 
         var accepted = Assert.IsType<ProviderSubmission.Accepted>(result);
         var charge = Assert.Single(await LookupAsync(paymentId)); // one charge, not two
@@ -104,7 +106,7 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         );
         var paymentId = Guid.NewGuid();
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, Ct);
+        var result = await _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, PaymentRouting.Standard, Ct);
 
         Assert.IsType<ProviderSubmission.Accepted>(result);
         Assert.Single(await LookupAsync(paymentId));
@@ -124,7 +126,9 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         );
         var watch = Stopwatch.StartNew();
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(Guid.NewGuid(), Amount, Ct);
+        var result = await _host
+            .CreatePaymentApiClient()
+            .SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct);
 
         Assert.IsType<ProviderSubmission.Accepted>(result);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Waited {watch.Elapsed} for a 3600 s Retry-After");
@@ -148,7 +152,7 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         var paymentId = Guid.NewGuid();
 
         await Assert.ThrowsAsync<ProviderUnavailableException>(() =>
-            _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, Ct)
+            _host.CreatePaymentApiClient().SubmitAsync(paymentId, Amount, PaymentRouting.Standard, Ct)
         );
 
         Assert.Single(await LookupAsync(paymentId)); // the charge that a "Rejected" would have hidden
@@ -161,7 +165,9 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         var paymentId = Guid.NewGuid();
         Assert.Empty(await client.LookupAsync(paymentId, Ct));
 
-        var accepted = Assert.IsType<ProviderSubmission.Accepted>(await client.SubmitAsync(paymentId, Amount, Ct));
+        var accepted = Assert.IsType<ProviderSubmission.Accepted>(
+            await client.SubmitAsync(paymentId, Amount, PaymentRouting.Standard, Ct)
+        );
 
         var charge = Assert.Single(await client.LookupAsync(paymentId, Ct));
         Assert.Equal(accepted.ProviderPaymentId, charge.ProviderPaymentId);
@@ -173,7 +179,9 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
     {
         await _host.SimulateAsync(new SimulationSettings { FailNextRequests = 5, FailureStatusCode = 400 });
 
-        var result = await _host.CreatePaymentApiClient().SubmitAsync(Guid.NewGuid(), Amount, Ct);
+        var result = await _host
+            .CreatePaymentApiClient()
+            .SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct);
 
         Assert.IsType<ProviderSubmission.Rejected>(result);
         Assert.Equal(1, (await _host.ReadSimulationAsync()).Stats.PaymentRequests);
@@ -185,7 +193,7 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         await _host.SimulateAsync(new SimulationSettings { FailNextRequests = 100, FailureStatusCode = 502 });
 
         await Assert.ThrowsAsync<ProviderUnavailableException>(() =>
-            _host.CreatePaymentApiClient().SubmitAsync(Guid.NewGuid(), Amount, Ct)
+            _host.CreatePaymentApiClient().SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct)
         );
 
         Assert.Equal(4, (await _host.ReadSimulationAsync()).Stats.PaymentRequests); // 1 + 3 retries
@@ -209,11 +217,11 @@ public sealed class ResilientClientTests(SqlServerFixture sqlServer) : IAsyncLif
         for (var i = 0; i < 2; i++)
         {
             await Assert.ThrowsAsync<ProviderUnavailableException>(() =>
-                client.SubmitAsync(Guid.NewGuid(), Amount, Ct)
+                client.SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct)
             );
         }
         var open = await Assert.ThrowsAsync<ProviderUnavailableException>(() =>
-            client.SubmitAsync(Guid.NewGuid(), Amount, Ct)
+            client.SubmitAsync(Guid.NewGuid(), Amount, PaymentRouting.Standard, Ct)
         );
 
         Assert.Contains("circuit", open.Message, StringComparison.OrdinalIgnoreCase);

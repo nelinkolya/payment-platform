@@ -37,6 +37,12 @@ public enum CollectionOutcome
     /// <summary>The obligation has no active mandate (none, pending, failed, or revoked meanwhile).</summary>
     NoActiveMandate,
 
+    /// <summary>The obligation is no longer active (paid off since it was found).</summary>
+    ObligationNotActive,
+
+    /// <summary>Collecting it threw; the run logged it and went on (counted by the job only).</summary>
+    Error,
+
     /// <summary>
     /// Less is available than the instalment (other payments are in flight, or the obligation is paid off): not
     /// debited now; the next run tries again.
@@ -60,35 +66,42 @@ public sealed record DueInstalment(int ObligationId, Guid InstalmentId);
 /// <para>
 /// The instalment is the debit's stable key: a filtered unique index allows one payment per instalment that has
 /// not failed. A run that repeats (the job restarted after a crash, two instances) finds the instalment Charging,
-/// or loses on the index, and debits nothing twice. The provider call carries Idempotency-Key = payment id as
-/// for every payment.
+/// or loses on the index, and debits nothing twice. The provider call (made by the outbox worker, not the job)
+/// carries Idempotency-Key = payment id as for every payment.
 /// </para>
 /// </remarks>
 public sealed class ScheduledDebits(
     PaymentsDbContext db,
     ObligationBalances balances,
-    OutboxDispatcher dispatcher,
-    IOptions<OutboxOptions> outboxOptions,
     IOptions<CollectionOptions> options,
     TimeProvider time
 )
 {
-    /// <summary>Planned instalments due today or earlier, of active obligations with an active mandate.</summary>
+    /// <summary>
+    /// Planned instalments due today or earlier, of active obligations with an active mandate, oldest due first,
+    /// and only those that fit what is available now: an instalment blocked by another payment in flight would
+    /// otherwise stay at the head of every batch and starve the ones behind it.
+    /// </summary>
     public async Task<IReadOnlyList<DueInstalment>> FindDueAsync(CancellationToken cancellationToken)
     {
         var today = BusinessTime.DateAt(time.GetUtcNow());
-        return await (
-            from i in db.ScheduledInstalments.AsNoTracking()
-            where i.Status == InstalmentStatus.Planned && i.DueDate <= today
-            join s in db.PaymentSchedules on i.ScheduleId equals s.Id
-            join o in db.Obligations on s.ObligationId equals o.Id
-            where
-                o.Status == ObligationStatus.Active
-                && db.Mandates.Any(m => m.ObligationId == o.Id && m.Status == MandateStatus.Active)
-            orderby i.DueDate, i.Sequence
-            select new DueInstalment(o.Id, i.Id)
-        )
-            .Take(options.Value.BatchSize)
+        var batch = options.Value.BatchSize;
+        // Raw SQL: "available ≥ amount" compares Money columns, which LINQ over the converted type cannot express.
+        return await db
+            .Database.SqlQuery<DueInstalment>(
+                $"""
+                SELECT TOP ({batch}) s.ObligationId, i.Id AS InstalmentId
+                FROM dbo.ScheduledInstalments AS i
+                JOIN dbo.PaymentSchedules AS s ON s.Id = i.ScheduleId
+                JOIN dbo.Obligations AS o ON o.Id = s.ObligationId
+                WHERE i.Status = 'Planned'
+                  AND i.DueDate <= {today}
+                  AND o.Status = 'Active'
+                  AND o.OutstandingAmount - o.ReservedAmount >= i.Amount
+                  AND EXISTS (SELECT 1 FROM dbo.Mandates AS m WHERE m.ObligationId = o.Id AND m.Status = 'Active')
+                ORDER BY i.DueDate, i.Sequence
+                """
+            )
             .ToListAsync(cancellationToken);
     }
 
@@ -98,7 +111,6 @@ public sealed class ScheduledDebits(
         db.ChangeTracker.Clear();
         var now = time.GetUtcNow();
         var today = BusinessTime.DateAt(now);
-        long outboxId;
 
         await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
         {
@@ -157,13 +169,9 @@ public sealed class ScheduledDebits(
             );
             schedule.StartCharge(instalment.Id, payment.Id, now);
             db.Payments.Add(payment);
-            var settings = outboxOptions.Value;
-            var message = new OutboxMessage(
-                OutboxMessage.SubmitPayment,
-                payment.Id,
-                now,
-                dueAt: settings.DispatchInline ? now + settings.InlineGrace : now
-            );
+            // Due at once for the outbox worker: the job itself never calls the provider, so a provider that is
+            // down costs the run nothing (it would otherwise wait out every call's timeouts in turn).
+            var message = new OutboxMessage(OutboxMessage.SubmitPayment, payment.Id, now, dueAt: now);
             db.OutboxMessages.Add(message);
             try
             {
@@ -178,12 +186,6 @@ public sealed class ScheduledDebits(
             }
 
             await transaction.CommitAsync(CancellationToken.None);
-            outboxId = message.Id;
-        }
-
-        if (outboxOptions.Value.DispatchInline)
-        {
-            await dispatcher.DispatchAsync(outboxId, CancellationToken.None);
         }
 
         return CollectionOutcome.Charged;
