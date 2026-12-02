@@ -77,6 +77,10 @@ export interface PendingPaymentTracker {
   keep: (input: CreatePaymentInput) => void
   /** A definite answer: forget it, unless the slot now belongs to another request. */
   resolve: (input: CreatePaymentInput) => void
+  /** The last moment any attempt of this request may be sent (epoch ms), or undefined if not tracked. */
+  sendBefore: (input: CreatePaymentInput) => number | undefined
+  /** An attempt was refused locally as too old: the page switches to check-and-dismiss. */
+  expire: (input: CreatePaymentInput) => void
 }
 
 export interface PendingPaymentHandle extends PendingPaymentTracker {
@@ -121,6 +125,14 @@ export function usePendingPayment(): PendingPaymentHandle {
     },
     resolve: (input) => {
       if (partner && sameKey(current(), input)) write(partner, null)
+    },
+    sendBefore: (input) => {
+      const e = current()
+      return e && sameKey(e, input) ? e.savedAt + PENDING_PAYMENT_MAX_AGE_MS : undefined
+    },
+    expire: (input) => {
+      const e = current()
+      if (partner && e && sameKey(e, input)) write(partner, { ...e, expired: true })
     },
     dismiss: () => {
       if (partner) write(partner, null)

@@ -5,7 +5,13 @@ import { z } from 'zod'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
 import { useActiveObligations, type Obligation } from '../obligations/api'
-import { isUnknownOutcome, useCreatePayment, type CreatePaymentInput, type Payment } from './api'
+import {
+  isUnknownOutcome,
+  RequestTooOldError,
+  useCreatePayment,
+  type CreatePaymentInput,
+  type Payment,
+} from './api'
 import type { PendingPaymentTracker } from './pendingPayment'
 
 // Amount stays a string from input to request body: no float ever touches it. It is spliced into the
@@ -23,6 +29,10 @@ const schema = z.object({
 })
 
 type FormValues = z.infer<typeof schema>
+
+const TOO_OLD_MESSAGE =
+  'This request is too old to retry safely: the server forgets its key after 24 hours, so a retry ' +
+  'could pay twice. Check the payments list for it first.'
 
 interface Props {
   onClose: () => void
@@ -111,17 +121,22 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, oblig
       return
     }
     if (begun === 'too-old') {
-      setError('root', {
-        message:
-          'This request is too old to retry safely: the server forgets its key after 24 hours, so a ' +
-          'retry could pay twice. Check the payments list for it first.',
-      })
+      setError('root', { message: TOO_OLD_MESSAGE })
       return
     }
     let payment: Payment
     try {
-      payment = await createPayment.mutateAsync(input)
+      payment = await createPayment.mutateAsync({
+        ...input,
+        sendBefore: tracker?.sendBefore(input),
+      })
     } catch (error) {
+      if (error instanceof RequestTooOldError) {
+        // An attempt (e.g. the automatic retry, after the tab was hidden) came too late: nothing was sent.
+        tracker?.expire(input)
+        setError('root', { message: TOO_OLD_MESSAGE })
+        return
+      }
       if (isUnknownOutcome(error)) {
         setUnknownOutcomeState(input)
         tracker?.keep(input)

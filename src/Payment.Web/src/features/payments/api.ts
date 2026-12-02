@@ -222,12 +222,30 @@ export interface CreatePaymentInput {
   faster?: boolean
 }
 
+/** One send of a request: every attempt (the automatic retry too) checks the deadline before it goes out. */
+export interface PaymentAttempt extends CreatePaymentInput {
+  /** Epoch ms after which no attempt may be sent (see pendingPayment.ts). */
+  sendBefore?: number
+}
+
 /**
  * Did this failure leave the outcome unknown? No answer at all (network), a server error or gateway
  * error (5xx: the server may have committed before failing), a timeout (408) or throttling (429).
  * Only other 4xx answers are definite refusals.
  */
+/**
+ * Refused locally, before sending: the request is too old to retry safely (the server forgets a key after 24
+ * hours, so it would be a new payment). Definite: nothing was sent.
+ */
+export class RequestTooOldError extends Error {
+  constructor() {
+    super('The request is too old to retry safely')
+    this.name = 'RequestTooOldError'
+  }
+}
+
 export function isUnknownOutcome(error: unknown): boolean {
+  if (error instanceof RequestTooOldError) return false
   if (!(error instanceof ApiError)) return true
   return error.status >= 500 || error.status === 408 || error.status === 429
 }
@@ -237,8 +255,12 @@ export function useCreatePayment() {
   const partner = useIdentityStore((s) => s.identity?.partner)
 
   return useMutation({
-    mutationFn: (input: CreatePaymentInput) =>
-      apiRequest<Payment>('/api/payments', {
+    mutationFn: async (input: PaymentAttempt) => {
+      // Checked per attempt, not once per click: the automatic retry can be paused while the tab is hidden
+      // (TanStack Query waits for focus between attempts) and go out much later.
+      if (input.sendBefore !== undefined && Date.now() > input.sendBefore)
+        throw new RequestTooOldError()
+      return apiRequest<Payment>('/api/payments', {
         method: 'POST',
         // Built by hand so "300.50" reaches the server exactly as typed; JSON.stringify(Number(...)) would
         // round-trip through a binary float.
@@ -246,14 +268,14 @@ export function useCreatePayment() {
           input.faster ? ',"faster":true' : ''
         }}`,
         headers: { 'Idempotency-Key': input.idempotencyKey },
-      }),
+      })
+    },
     // Safe only because the request is idempotent: the retry carries the same key, so the server
     // replays instead of creating a second payment. Definite refusals (other 4xx) are not retried.
     retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
     retryDelay: 300,
-    // Sent now or failed now, never paused until the browser is back online: the age of a resumed request
-    // is checked when it is sent (pendingPayment.ts), and a paused send could leave after the server has
-    // forgotten its key. Offline fails as an unknown outcome; the next Retry checks the age again.
+    // Not held back until the browser is online: offline fails at once as an unknown outcome, and the next
+    // Retry checks the age again. (A retry can still wait for focus; mutationFn checks the deadline then.)
     networkMode: 'always',
     onSuccess: async (payment) => {
       if (partner) queryClient.setQueryData(paymentKeys.detail(partner, payment.id), payment)

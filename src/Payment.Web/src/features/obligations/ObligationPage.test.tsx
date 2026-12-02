@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
-import type { QueryClient } from '@tanstack/react-query'
+import { focusManager, type QueryClient } from '@tanstack/react-query'
 import { Link, Route, Routes } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/render'
@@ -788,6 +788,35 @@ describe('Obligation page: the pending payment request', () => {
     expect(usePendingPaymentStore.getState().byPartner.acme).toBeUndefined()
   })
 
+  it('a resumed request refused on retry still names its obligation (not an empty select)', async () => {
+    pendingFor('acme', pendingInput({ obligationId: 99 }))
+    server.use(
+      http.post('/api/payments', () =>
+        HttpResponse.json(
+          {
+            status: 409,
+            code: 'insufficient_available_amount',
+            detail: 'Only $10.00 is available',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    renderInApp(<PaymentsPage />)
+    await user.click(await screen.findByRole('button', { name: 'Resume payment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New payment' })
+    expect(within(dialog).getByText('Obligation: #99')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Create payment' })).toBeInTheDocument(),
+    )
+    expect(within(dialog).getByText('Obligation: #99')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+  })
+
   it('checks the age again when retrying, not only when the page opened', async () => {
     let posted = false
     server.use(http.post('/api/payments', () => ((posted = true), HttpResponse.json({}))))
@@ -812,6 +841,41 @@ describe('Obligation page: the pending payment request', () => {
       ).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Resume payment' })).not.toBeInTheDocument()
     } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('the automatic retry, held back while the tab was hidden past 24 hours, is not sent', async () => {
+    let posts = 0
+    const later = Date.now() + 24 * 60 * 60 * 1000
+    server.use(
+      http.post('/api/payments', () => {
+        posts++
+        // The answer is lost, and the operator leaves the tab hidden for more than a day.
+        focusManager.setFocused(false)
+        vi.spyOn(Date, 'now').mockReturnValue(later)
+        return HttpResponse.json({ status: 503 }, { status: 503 })
+      }),
+    )
+    const user = userEvent.setup()
+    renderObligation()
+    try {
+      await user.click(await screen.findByRole('button', { name: 'New payment' }))
+      const dialog = await screen.findByRole('dialog', { name: 'New payment' })
+      await user.type(within(dialog).getByLabelText('Amount (USD)'), '40')
+      await user.click(within(dialog).getByRole('button', { name: 'Create payment' }))
+      await waitFor(() => expect(posts).toBe(1))
+
+      focusManager.setFocused(true) // back after more than 24 hours: the paused retry runs now
+
+      expect(await within(dialog).findByText(/too old to retry safely/)).toBeInTheDocument()
+      expect(posts).toBe(1)
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      expect(
+        await screen.findByRole('button', { name: 'I have checked: dismiss' }),
+      ).toBeInTheDocument()
+    } finally {
+      focusManager.setFocused(undefined)
       vi.restoreAllMocks()
     }
   })
