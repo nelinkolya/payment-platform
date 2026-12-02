@@ -39,6 +39,7 @@ public static class DependencyInjection
         services.AddScoped<ScheduleQueries>();
         services.AddScoped<CreateScheduleHandler>();
         services.AddScoped<ScheduleChanges>();
+        services.AddScoped<InstalmentDueNow>(); // development tooling only (the dev API)
         services.Configure<CollectionOptions>(configuration.GetSection(CollectionOptions.SectionName));
         services.AddScoped<ScheduledDebits>();
         services.AddScoped<MandateQueries>();

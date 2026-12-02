@@ -42,9 +42,15 @@ app.UseStatusCodePages();
 app.MapDefaultEndpoints();
 app.MapPaymentPlatformApi();
 app.MapHub<Payment.Api.Live.NotificationsHub>(Payment.Api.Live.NotificationsHub.Path);
-if (app.Environment.IsDevelopment())
+
+// E2E setup and demo tools: Development only. The integration tests (environment "Testing") may switch them on
+// to test them; no other environment can, whatever its configuration says.
+if (
+    app.Environment.IsDevelopment()
+    || (app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("DevelopmentApi:Enabled", false))
+)
 {
-    app.MapDevelopmentApi(); // E2E setup only: never in other environments
+    app.MapDevelopmentApi();
 }
 app.UseBackgroundJobs();
 

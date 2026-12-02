@@ -480,3 +480,9 @@ label.checkbox {
 .transaction .copy-failed {
   color: var(--bad);
 }
+
+/* Development-only test tools: visibly not part of the product. */
+button.dev {
+  border-style: dashed;
+  color: var(--warn);
+}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { formatDate, formatMoney } from '../../format'
-import { isEditable, useCancelInstalment, useSchedule } from './api'
+import { isEditable, useCancelInstalment, useMakeDueNow, useSchedule } from './api'
 import { CreateScheduleForm } from './CreateScheduleForm'
 import { EditInstalmentDialog } from './EditInstalmentDialog'
 
@@ -8,6 +8,7 @@ import { EditInstalmentDialog } from './EditInstalmentDialog'
 export function ScheduleSection({ obligationId }: { obligationId: number }) {
   const schedule = useSchedule(obligationId)
   const cancel = useCancelInstalment()
+  const dueNow = useMakeDueNow()
   // Which instalment the edit dialog is open for: only its id (UI state). The instalment itself is read from
   // the query cache, so a refresh (e.g. after a 409) reaches the open dialog too.
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -48,6 +49,11 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
       {cancel.isError && (
         <p role="alert" className="error">
           {cancel.error.message}
+        </p>
+      )}
+      {dueNow.isError && (
+        <p role="alert" className="error">
+          {dueNow.error.message}
         </p>
       )}
       <table aria-label="Instalments">
@@ -95,6 +101,21 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
                     >
                       Cancel
                     </button>
+                    {/* A test tool, in development builds only: see the scheduled debit happen now. */}
+                    {import.meta.env.DEV && (
+                      <button
+                        type="button"
+                        className="dev"
+                        aria-label={`Make instalment ${i.sequence} due now (development)`}
+                        title="Development only: make this instalment due today and run the collection now"
+                        disabled={dueNow.isPending}
+                        onClick={() =>
+                          dueNow.mutate({ obligationId, instalmentId: i.id, version: i.version })
+                        }
+                      >
+                        Due now
+                      </button>
+                    )}
                   </div>
                 )}
               </td>
