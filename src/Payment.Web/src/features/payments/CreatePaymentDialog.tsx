@@ -103,6 +103,8 @@ export function CreatePaymentDialog({
   const closedForNew = obligation !== undefined && obligation.status !== 'Active'
 
   async function send(input: CreatePaymentInput) {
+    // Saved before it is sent: a reload or a closed tab while it is in flight must not lose the key.
+    onUnresolvedChange?.(input)
     try {
       const payment = await createPayment.mutateAsync(input)
       setUnknownOutcome(null)
@@ -137,7 +139,8 @@ export function CreatePaymentDialog({
       return
     }
     await send({
-      obligationId: Number(values.obligationId),
+      // Fixed to an obligation: that one, whatever the (unrendered) form field says.
+      obligationId: obligation?.id ?? Number(values.obligationId),
       amount: values.amount,
       idempotencyKey,
       faster: values.faster,
