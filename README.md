@@ -32,7 +32,7 @@ dotnet user-secrets set --project src/Payment.Api "ConnectionStrings:Provider" "
 dotnet user-secrets set --project src/Payment.Api "OTEL_EXPORTER_OTLP_ENDPOINT" "http://<docker-host>:4317"
 ```
 
-Трейси, метрики й логи всіх сервісів — в Aspire Dashboard: `http://<docker-host>:18888`. Фонові задачі (reconciliation, чистка) — Hangfire Dashboard: `http://localhost:5080/hangfire` (лише Development). Рядок підключення `ConnectionStrings:Hangfire` (база `HangfireDb`) перевизначається так само, як `Payments`.
+Трейси, метрики й логи всіх сервісів — в Aspire Dashboard: `http://<docker-host>:18888`. Фонові задачі (reconciliation, чистка) — Hangfire Dashboard: `http://localhost:5080/hangfire` (лише Development). В dev-збірці вебу обидва відкриваються з меню («Aspire ↗», «Hangfire ↗»); адресу Aspire задає `ASPIRE_DASHBOARD_URL` (типово `http://localhost:18888`). Рядок підключення `ConnectionStrings:Hangfire` (база `HangfireDb`) перевизначається так само, як `Payments`.
 
 ## Тести
 

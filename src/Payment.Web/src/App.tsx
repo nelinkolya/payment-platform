@@ -26,6 +26,12 @@ export default function App() {
               Hangfire ↗
             </a>
           )}
+          {/* Traces, metrics and logs of all services (Aspire Dashboard, docker compose). */}
+          {import.meta.env.DEV && (
+            <a href={__ASPIRE_DASHBOARD_URL__} target="_blank" rel="noreferrer">
+              Aspire ↗
+            </a>
+          )}
         </nav>
         <IdentitySwitcher />
         <ApiStatus />

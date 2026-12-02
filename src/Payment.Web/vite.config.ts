@@ -3,14 +3,17 @@ import { defineConfig } from 'vitest/config'
 
 const apiUrl = process.env.PAYMENT_API_URL ?? 'http://localhost:5080'
 const providerUrl = process.env.MOCK_PROVIDER_URL ?? 'http://localhost:5090'
+// Aspire Dashboard (docker compose): traces, metrics and logs of all services.
+const aspireDashboardUrl = process.env.ASPIRE_DASHBOARD_URL ?? 'http://localhost:18888'
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
-  // The API's Hangfire dashboard, linked from the menu in dev builds. Opened on the API itself, not through the
-  // proxy below: the dashboard answers local requests only, and through a proxy every caller would look local.
+  // Development tools linked from the menu in dev builds, each opened on its own address (not proxied): the
+  // API's Hangfire dashboard answers local requests only, and through a proxy every caller would look local.
   define: {
     __HANGFIRE_DASHBOARD_URL__: JSON.stringify(`${apiUrl}/hangfire`),
+    __ASPIRE_DASHBOARD_URL__: JSON.stringify(aspireDashboardUrl),
   },
   server: {
     port: 5180,
