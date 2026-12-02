@@ -40,6 +40,42 @@ public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
         Assert.Equal(payment.Id, Assert.Single(byProviderId.Items).Id);
     }
 
+    [Fact]
+    public async Task An_obligation_reference_finds_that_obligations_payments_case_insensitively()
+    {
+        var obligationId = await CreateObligationAsync(1000m, customerId: DavidKim);
+        var first = await CreatePaymentAsync(obligationId, 32m);
+        var second = await CreatePaymentAsync(obligationId, 33m);
+        // The same customer's other obligation: not part of the answer.
+        await CreatePaymentAsync(await CreateObligationAsync(1000m, customerId: DavidKim), 34m);
+        var reference = (await ReadObligationAsync(obligationId)).Reference;
+
+        var found = await SearchAsync(reference.ToLowerInvariant());
+
+        Assert.Equal([first.Id, second.Id], found.Items.Select(p => p.Id).Order());
+        Assert.Equal(2, found.TotalCount);
+        Assert.All(found.Items, p => Assert.Equal(reference, p.ObligationReference));
+    }
+
+    [Fact]
+    public async Task An_obligation_reference_is_matched_whole_and_only_within_the_partner()
+    {
+        var obligationId = await CreateObligationAsync(1000m, customerId: DavidKim);
+        await CreatePaymentAsync(obligationId, 35m);
+        var reference = (await ReadObligationAsync(obligationId)).Reference;
+
+        // A part of a reference is no reference (and no customer name): nothing.
+        Assert.Empty((await SearchAsync(reference[..^2])).Items);
+
+        using var globex = ClientFor("globex", "carol");
+        var foreign = await globex.GetFromJsonAsync<PagedResult<PaymentDetails>>(
+            $"/api/payments?search={Uri.EscapeDataString(reference)}",
+            Json,
+            Ct
+        );
+        Assert.Empty(foreign!.Items);
+    }
+
     [Theory]
     [InlineData("%")]
     [InlineData("_")]
