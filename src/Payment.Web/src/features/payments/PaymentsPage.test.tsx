@@ -72,7 +72,6 @@ describe('PaymentsPage', () => {
     await screen.findByText('John Carter')
     expect(screen.queryByRole('columnheader', { name: 'Trace' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Trace of payment / })).not.toBeInTheDocument()
-    vi.unstubAllEnvs()
   })
 
   it('keeps the status filter in the URL and resets to the first page', async () => {
