@@ -775,7 +775,7 @@ describe('Obligation page: the pending payment request', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Resume payment' }))
     const dialog = await screen.findByRole('dialog', { name: 'New payment' })
-    expect(within(dialog).getByText(/LN-1001 · John Carter/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/LN-1001 · John Carter/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
 
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
@@ -804,6 +804,13 @@ describe('Obligation page: the pending payment request', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
       expect(await within(dialog).findByText(/too old to retry safely/)).toBeInTheDocument()
       expect(posted).toBe(false)
+
+      // Closed: the page now offers only the check-and-dismiss way out, not the same refused Retry.
+      await user.click(within(dialog).getByRole('button', { name: 'Close (keep for retry)' }))
+      expect(
+        await screen.findByRole('button', { name: 'I have checked: dismiss' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Resume payment' })).not.toBeInTheDocument()
     } finally {
       vi.restoreAllMocks()
     }

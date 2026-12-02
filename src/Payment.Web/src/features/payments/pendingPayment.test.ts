@@ -32,6 +32,17 @@ describe('pending payment request', () => {
     expect(pending.current.unresolved).toEqual(b)
   })
 
+  it('a late unknown outcome does not bring back a request resolved meanwhile', () => {
+    const pending = asAcme()
+    const a = request('key-a')
+    act(() => void pending.current.begin(a))
+    act(() => pending.current.resolve(a))
+
+    act(() => pending.current.keep(a))
+
+    expect(pending.current.unresolved).toBeNull()
+  })
+
   it('refuses to start another request while one is unresolved, so its key is not lost', () => {
     const pending = asAcme()
     act(() => void pending.current.begin(request('key-a')))

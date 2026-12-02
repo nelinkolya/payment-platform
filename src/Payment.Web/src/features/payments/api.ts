@@ -251,6 +251,10 @@ export function useCreatePayment() {
     // replays instead of creating a second payment. Definite refusals (other 4xx) are not retried.
     retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
     retryDelay: 300,
+    // Sent now or failed now, never paused until the browser is back online: the age of a resumed request
+    // is checked when it is sent (pendingPayment.ts), and a paused send could leave after the server has
+    // forgotten its key. Offline fails as an unknown outcome; the next Retry checks the age again.
+    networkMode: 'always',
     onSuccess: async (payment) => {
       if (partner) queryClient.setQueryData(paymentKeys.detail(partner, payment.id), payment)
       if (!partner) return

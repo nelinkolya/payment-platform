@@ -23,13 +23,15 @@ import type { CreatePaymentInput } from './api'
 export interface PendingPayment {
   input: CreatePaymentInput
   savedAt: number
+  /** Found too old when sending: from then on the page offers only the check-and-dismiss notice. */
+  expired?: boolean
 }
 
 /** Below the server's 24 hours, with a margin for clock differences and a retry in flight. */
 export const PENDING_PAYMENT_MAX_AGE_MS = 23 * 60 * 60 * 1000
 
 const isTooOld = (entry: PendingPayment, now: number) =>
-  now - entry.savedAt > PENDING_PAYMENT_MAX_AGE_MS
+  entry.expired === true || now - entry.savedAt > PENDING_PAYMENT_MAX_AGE_MS
 
 interface PendingPaymentState {
   byPartner: Record<string, PendingPayment>
@@ -52,12 +54,16 @@ export const usePendingPaymentStore = create<PendingPaymentState>()(
 )
 
 function write(partner: string, entry: PendingPayment | null) {
-  usePendingPaymentStore.setState((s) => {
-    const byPartner = { ...s.byPartner }
-    if (entry) byPartner[partner] = entry
-    else delete byPartner[partner]
-    return { byPartner }
-  })
+  try {
+    usePendingPaymentStore.setState((s) => {
+      const byPartner = { ...s.byPartner }
+      if (entry) byPartner[partner] = entry
+      else delete byPartner[partner]
+      return { byPartner }
+    })
+  } catch {
+    // Storage refused (quota, private mode): the state is still updated in memory for this tab.
+  }
 }
 
 /** What the payment dialog reports about its request; every call names the request (and so its key). */
@@ -90,13 +96,6 @@ export function usePendingPayment(): PendingPaymentHandle {
   const current = () => (partner ? usePendingPaymentStore.getState().byPartner[partner] : undefined)
   const sameKey = (e: PendingPayment | undefined, input: CreatePaymentInput) =>
     e?.input.idempotencyKey === input.idempotencyKey
-  const save = (input: CreatePaymentInput, savedAt: number) => {
-    try {
-      if (partner) write(partner, { input, savedAt })
-    } catch {
-      // Storage refused (quota, private mode): the request is still kept in memory for this tab.
-    }
-  }
 
   return {
     unresolved: entry && !expired ? entry.input : null,
@@ -106,14 +105,19 @@ export function usePendingPayment(): PendingPaymentHandle {
       if (!partner) return 'ok'
       const e = current()
       if (e && !sameKey(e, input)) return 'other-pending'
-      if (e && isTooOld(e, Date.now())) return 'too-old'
-      save(input, e?.savedAt ?? Date.now())
+      if (e && isTooOld(e, Date.now())) {
+        // Marked, so the page (whose own clock is its opening time) switches to check-and-dismiss.
+        write(partner, { ...e, expired: true })
+        return 'too-old'
+      }
+      write(partner, { input, savedAt: e?.savedAt ?? Date.now() })
       return 'ok'
     },
     keep: (input) => {
+      // Only an entry that is still there: begin saved it before sending, so a missing one was resolved
+      // meanwhile (a late answer must not bring it back, with a fresh age).
       const e = current()
-      if (e && !sameKey(e, input)) return
-      save(input, e?.savedAt ?? Date.now())
+      if (partner && e && sameKey(e, input)) write(partner, e)
     },
     resolve: (input) => {
       if (partner && sameKey(current(), input)) write(partner, null)

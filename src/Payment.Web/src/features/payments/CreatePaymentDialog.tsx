@@ -57,6 +57,9 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, oblig
   // The list of choices is needed only when the dialog offers a choice.
   const obligations = useActiveObligations(obligation === undefined)
   const createPayment = useCreatePayment()
+  // The request this opening resumed, fixed for the dialog's life: the page's `resume` prop goes null once the
+  // request is resolved (e.g. refused), and the form must keep naming the obligation it still targets.
+  const [resumedFor] = useState(() => resume ?? null)
   // Lazy initial state: generated once per intent, stable across re-renders and retries.
   const [idempotencyKey] = useState(() => resume?.idempotencyKey ?? crypto.randomUUID())
   // The request whose outcome is unknown; while set, only an identical retry is allowed.
@@ -115,12 +118,9 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, oblig
       })
       return
     }
+    let payment: Payment
     try {
-      const payment = await createPayment.mutateAsync(input)
-      setUnknownOutcomeState(null)
-      tracker?.resolve(input)
-      onCreated?.(payment)
-      onClose()
+      payment = await createPayment.mutateAsync(input)
     } catch (error) {
       if (isUnknownOutcome(error)) {
         setUnknownOutcomeState(input)
@@ -142,7 +142,13 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, oblig
       else if (error.code === 'insufficient_available_amount')
         setError('amount', { message: error.message })
       else setError('root', { message: error.message })
+      return
     }
+    // Outside the request's try: nothing that happens after a 201 may be mistaken for an unknown outcome.
+    setUnknownOutcomeState(null)
+    tracker?.resolve(input)
+    onCreated?.(payment)
+    onClose()
   }
 
   const onSubmit = handleSubmit(async (values) => {
@@ -202,14 +208,14 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, oblig
                 <span className="field-error"> · paid off: it takes no new payments</span>
               )}
             </p>
-          ) : resume ? (
+          ) : resumedFor ? (
             // A resumed request goes to its stored obligation; that one may no longer be in the active list
             // (paid off since, or beyond the first 100), so it is named here rather than picked in a select.
             <p>
               Obligation:{' '}
               {selected
                 ? `${selected.reference} · ${selected.customerName}`
-                : `#${resume.obligationId}`}
+                : `#${resumedFor.obligationId}`}
             </p>
           ) : (
             <label>
