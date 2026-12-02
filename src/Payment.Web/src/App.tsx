@@ -20,9 +20,9 @@ export default function App() {
           <NavLink to="/payments">Payments</NavLink>
           <NavLink to="/obligations">Obligations</NavLink>
           <NavLink to="/simulation">Provider simulation</NavLink>
-          {/* The API's background jobs (Development only, proxied by Vite): a separate app, in a new tab. */}
+          {/* The API's background jobs (Development only): a separate app on the API, in a new tab. */}
           {import.meta.env.DEV && (
-            <a href="/hangfire" target="_blank" rel="noreferrer">
+            <a href={__HANGFIRE_DASHBOARD_URL__} target="_blank" rel="noreferrer">
               Hangfire ↗
             </a>
           )}

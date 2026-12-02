@@ -16,7 +16,7 @@ describe('App menu', () => {
     renderMenu()
 
     const link = await screen.findByRole('link', { name: 'Hangfire ↗' })
-    expect(link).toHaveAttribute('href', '/hangfire')
+    expect(link).toHaveAttribute('href', 'http://localhost:5080/hangfire') // on the API, not proxied
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noreferrer')
   })
