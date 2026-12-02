@@ -72,7 +72,8 @@ export function ProviderTransaction({ id }: { id: string | null }) {
         <Icon status={copy.status} />
       </button>
       <span role="status" className="visually-hidden">
-        {STATUS_TEXT[copy.status]}
+        {/* A new node per attempt: a repeated "Copied" is a change, so it is announced again. */}
+        <span key={copy.n}>{STATUS_TEXT[copy.status]}</span>
       </span>
     </span>
   )

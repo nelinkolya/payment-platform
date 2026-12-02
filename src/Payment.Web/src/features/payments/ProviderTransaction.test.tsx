@@ -35,7 +35,7 @@ describe('ProviderTransaction', () => {
     act(() => vi.advanceTimersByTime(1500))
     expect(copyButton()).toHaveAttribute('data-status', 'idle')
     expect(copyButton()).toHaveAttribute('title', 'Copy')
-    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.getByRole('status').textContent).toBe('')
   })
 
   it('a second click restarts the confirmation', async () => {
@@ -45,9 +45,25 @@ describe('ProviderTransaction', () => {
     act(() => vi.advanceTimersByTime(1000))
 
     await user.click(copyButton())
-    act(() => vi.advanceTimersByTime(1000))
+    act(() => vi.advanceTimersByTime(700))
 
-    expect(copyButton()).toHaveAttribute('data-status', 'copied') // 2 s after the first click, 1 s after the second
+    // 1.7 s after the first click (its timer would have reset it), 0.7 s after the second.
+    expect(copyButton()).toHaveAttribute('data-status', 'copied')
+  })
+
+  it('a late answer to an older click does not override the newer one', async () => {
+    const user = setup()
+    let refuseFirst: (reason: Error) => void = () => {}
+    const write = vi.spyOn(navigator.clipboard, 'writeText')
+    write.mockImplementationOnce(() => new Promise<void>((_, reject) => (refuseFirst = reject)))
+    render(<ProviderTransaction id={ID} />)
+
+    await user.click(copyButton()) // still waiting for the clipboard
+    await user.click(copyButton()) // copied
+    expect(copyButton()).toHaveAttribute('data-status', 'copied')
+    await act(async () => refuseFirst(new Error('denied')))
+
+    expect(copyButton()).toHaveAttribute('data-status', 'copied')
   })
 
   it('says so when the clipboard refuses', async () => {
