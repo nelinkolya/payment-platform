@@ -2,8 +2,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import type { QueryClient } from '@tanstack/react-query'
-import { Route, Routes } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { Link, Route, Routes } from 'react-router'
+import { describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/render'
 import { makePayment, obligation, paged, server } from '../../test/server'
 import { earliestDueDate, type Instalment, type Schedule } from '../schedules/api'
@@ -763,9 +763,90 @@ describe('Obligation page: the pending payment request', () => {
       }),
     )
     await usePendingPaymentStore.persist.rehydrate()
+    const sent: { key: string | null; body: string }[] = []
+    server.use(
+      http.post('/api/payments', async ({ request }) => {
+        sent.push({ key: request.headers.get('Idempotency-Key'), body: await request.text() })
+        return HttpResponse.json(makePayment({ amount: 40, status: 'Processing' }), { status: 201 })
+      }),
+    )
+    const user = userEvent.setup()
     renderInApp(<PaymentsPage />)
 
-    expect(await screen.findByRole('button', { name: 'Resume payment' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Resume payment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New payment' })
+    expect(within(dialog).getByText(/LN-1001 · John Carter/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(sent).toEqual([
+      {
+        key: pendingInput().idempotencyKey,
+        body: '{"obligationId":1,"amount":40,"currency":"USD"}',
+      },
+    ])
+    expect(usePendingPaymentStore.getState().byPartner.acme).toBeUndefined()
+  })
+
+  it('checks the age again when retrying, not only when the page opened', async () => {
+    let posted = false
+    server.use(http.post('/api/payments', () => ((posted = true), HttpResponse.json({}))))
+    pendingFor('acme', pendingInput())
+    const user = userEvent.setup()
+    renderObligation()
+    await user.click(await screen.findByRole('button', { name: 'Resume payment' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New payment' })
+
+    // The page stayed open past the server's 24 hours.
+    const later = Date.now() + 24 * 60 * 60 * 1000
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+      expect(await within(dialog).findByText(/too old to retry safely/)).toBeInTheDocument()
+      expect(posted).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('an open dialog does not follow the browser to another obligation', async () => {
+    server.use(
+      http.get('/api/obligations/2', () =>
+        HttpResponse.json({
+          ...obligation,
+          id: 2,
+          reference: 'LN-1002',
+          customerName: 'Maria Lopez',
+        }),
+      ),
+      http.get('/api/obligations/2/schedule', () =>
+        HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
+      ),
+    )
+    server.use(
+      http.get('/api/obligations/1', () => HttpResponse.json(obligation)),
+      http.get('/api/obligations/1/schedule', () =>
+        HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
+      ),
+    )
+    const user = userEvent.setup()
+    // The modal does not stop browser navigation; a link outside the page stands in for Back/Forward.
+    renderInApp(
+      <>
+        <Link to="/obligations/2">to 2</Link>
+        <Routes>
+          <Route path="/obligations/:id" element={<ObligationPage />} />
+        </Routes>
+      </>,
+      { url: '/obligations/1' },
+    )
+    await user.click(await screen.findByRole('button', { name: 'New payment' }))
+    await screen.findByRole('dialog', { name: 'New payment' })
+
+    fireEvent.click(screen.getByRole('link', { name: 'to 2' }))
+
+    expect(await screen.findByRole('heading', { name: /LN-1002/ })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'New payment' })).not.toBeInTheDocument()
   })
 
   it('too old to retry safely: no retry is offered, only a check of the list and a dismissal', async () => {

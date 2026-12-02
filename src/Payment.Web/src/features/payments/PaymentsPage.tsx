@@ -190,7 +190,7 @@ export function PaymentsPage() {
       {creating && (
         <CreatePaymentDialog
           resume={unresolved}
-          onUnresolvedChange={pending.set}
+          tracker={pending}
           onClose={() => setCreating(false)}
           onCreated={(payment) => {
             if (!isFinal(payment.status)) setTracked((ids) => [...ids, payment.id])

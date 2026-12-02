@@ -9,8 +9,17 @@ import { PendingPaymentNotice } from '../payments/PendingPaymentNotice'
 import { ScheduleSection } from '../schedules/ScheduleSection'
 import { useObligation } from './api'
 
+/**
+ * One page instance per obligation: React Router keeps the element when only `:id` changes (browser
+ * back/forward between two obligations), and an open payment dialog must never carry over to another
+ * obligation, nor its "creating" state open a dialog there by itself.
+ */
 export function ObligationPage() {
   const param = useParams().id ?? ''
+  return <ObligationDetails key={param} param={param} />
+}
+
+function ObligationDetails({ param }: { param: string }) {
   // Only a plain positive integer is an id: Number() would also accept '1e3', ' 1 ' or '-1'.
   const id = /^[1-9]\d*$/.test(param) ? Number(param) : Number.NaN
   const obligation = useObligation(id)
@@ -69,7 +78,7 @@ export function ObligationPage() {
         <CreatePaymentDialog
           obligation={o}
           resume={unresolvedHere ? unresolved : null}
-          onUnresolvedChange={pending.set}
+          tracker={pending}
           onClose={() => setCreating(false)}
         />
       )}

@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
 import { useActiveObligations, type Obligation } from '../obligations/api'
 import { isUnknownOutcome, useCreatePayment, type CreatePaymentInput, type Payment } from './api'
+import type { PendingPaymentTracker } from './pendingPayment'
 
 // Amount stays a string from input to request body: no float ever touches it. It is spliced into the
 // JSON body as a number, so it must be a valid JSON number: no leading zeros ("01.00" is invalid JSON).
@@ -28,8 +29,11 @@ interface Props {
   onCreated?: (payment: Payment) => void
   /** A request whose outcome is still unknown from an earlier opening: continue it with the same key. */
   resume?: CreatePaymentInput | null
-  /** Reports the request whose outcome is unknown (or null once it is resolved), so it survives closing. */
-  onUnresolvedChange?: (input: CreatePaymentInput | null) => void
+  /**
+   * Keeps the request (with its key) from before it is sent until a definite answer, so it survives closing
+   * the dialog, leaving the page and reloading the tab (see pendingPayment.ts).
+   */
+  tracker?: PendingPaymentTracker
   /**
    * Opened from an obligation's page: the payment is for that obligation only, no choice offered. The page
    * passes its own (live) copy, so the dialog never disagrees with the page about the balance or status.
@@ -48,13 +52,7 @@ interface Props {
  * answers 409), and closing must not lose the key, so the unresolved request is handed to the page and
  * resumed when the dialog is opened again. While a request is in flight the dialog cannot be closed.
  */
-export function CreatePaymentDialog({
-  onClose,
-  onCreated,
-  resume,
-  onUnresolvedChange,
-  obligation,
-}: Props) {
+export function CreatePaymentDialog({ onClose, onCreated, resume, tracker, obligation }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   // The list of choices is needed only when the dialog offers a choice.
   const obligations = useActiveObligations(obligation === undefined)
@@ -65,10 +63,6 @@ export function CreatePaymentDialog({
   const [unknownOutcome, setUnknownOutcomeState] = useState<CreatePaymentInput | null>(
     resume ?? null,
   )
-  function setUnknownOutcome(input: CreatePaymentInput | null) {
-    setUnknownOutcomeState(input)
-    onUnresolvedChange?.(input)
-  }
 
   const {
     register,
@@ -104,15 +98,33 @@ export function CreatePaymentDialog({
 
   async function send(input: CreatePaymentInput) {
     // Saved before it is sent: a reload or a closed tab while it is in flight must not lose the key.
-    onUnresolvedChange?.(input)
+    const begun = tracker?.begin(input) ?? 'ok'
+    if (begun === 'other-pending') {
+      setError('root', {
+        message:
+          'Another payment has no known outcome yet. Resume that one first: a new payment now could ' +
+          'lose track of it.',
+      })
+      return
+    }
+    if (begun === 'too-old') {
+      setError('root', {
+        message:
+          'This request is too old to retry safely: the server forgets its key after 24 hours, so a ' +
+          'retry could pay twice. Check the payments list for it first.',
+      })
+      return
+    }
     try {
       const payment = await createPayment.mutateAsync(input)
-      setUnknownOutcome(null)
+      setUnknownOutcomeState(null)
+      tracker?.resolve(input)
       onCreated?.(payment)
       onClose()
     } catch (error) {
       if (isUnknownOutcome(error)) {
-        setUnknownOutcome(input)
+        setUnknownOutcomeState(input)
+        tracker?.keep(input)
         setError('root', {
           message:
             'We do not know yet whether the payment was created. Retrying is safe: it sends the ' +
@@ -120,7 +132,9 @@ export function CreatePaymentDialog({
         })
         return
       }
-      setUnknownOutcome(null)
+      // A definite refusal (isUnknownOutcome covers everything that is not an ApiError).
+      setUnknownOutcomeState(null)
+      tracker?.resolve(input)
       if (!(error instanceof ApiError)) return
       // Server-side rules win: map ProblemDetails back onto the form.
       const amountError = error.fieldErrors.amount?.[0]
@@ -187,6 +201,15 @@ export function CreatePaymentDialog({
               {closedForNew && (
                 <span className="field-error"> · paid off: it takes no new payments</span>
               )}
+            </p>
+          ) : resume ? (
+            // A resumed request goes to its stored obligation; that one may no longer be in the active list
+            // (paid off since, or beyond the first 100), so it is named here rather than picked in a select.
+            <p>
+              Obligation:{' '}
+              {selected
+                ? `${selected.reference} · ${selected.customerName}`
+                : `#${resume.obligationId}`}
             </p>
           ) : (
             <label>

@@ -13,10 +13,12 @@ import type { CreatePaymentInput } from './api'
  * - One per partner (keys are partner-scoped), shared by every page that creates payments: while it exists
  *   "New payment" becomes "Resume payment", or the same intent could be sent again under a new key and create
  *   a second payment.
+ * - Key-aware: an answer only ever saves or clears its own key's entry, so a late answer to an earlier request
+ *   can neither erase nor replace a newer one.
  * - Kept in sessionStorage: it survives navigation and a reload of the tab.
  * - The server remembers a completed key for 24 hours (docs/api-contracts/idempotency.md); after that a retry
- *   would be a new payment. An older request is therefore no longer offered for retry: the operator checks the
- *   payments list and dismisses it.
+ *   would be a new payment. An older request is no longer sent: the operator checks the payments list and
+ *   dismisses it. The age is checked at the moment of sending, not only when a page renders.
  */
 export interface PendingPayment {
   input: CreatePaymentInput
@@ -26,70 +28,98 @@ export interface PendingPayment {
 /** Below the server's 24 hours, with a margin for clock differences and a retry in flight. */
 export const PENDING_PAYMENT_MAX_AGE_MS = 23 * 60 * 60 * 1000
 
+const isTooOld = (entry: PendingPayment, now: number) =>
+  now - entry.savedAt > PENDING_PAYMENT_MAX_AGE_MS
+
 interface PendingPaymentState {
   byPartner: Record<string, PendingPayment>
-  save: (partner: string, input: CreatePaymentInput) => void
-  clear: (partner: string) => void
 }
 
 export const usePendingPaymentStore = create<PendingPaymentState>()(
-  persist(
-    (set) => ({
-      byPartner: {},
-      // The age counts from the first attempt under the key: retries of the same request keep it.
-      save: (partner, input) =>
-        set((s) => {
-          const existing = s.byPartner[partner]
-          const savedAt =
-            existing?.input.idempotencyKey === input.idempotencyKey ? existing.savedAt : Date.now()
-          return { byPartner: { ...s.byPartner, [partner]: { input, savedAt } } }
-        }),
-      clear: (partner) =>
-        set((s) => {
-          const rest = { ...s.byPartner }
-          delete rest[partner]
-          return { byPartner: rest }
-        }),
-    }),
-    {
-      name: 'payment-platform.pending-payment',
-      version: 1,
-      storage: createJSONStorage(() => sessionStorage),
-      // A stored shape from another version is not trusted: dropping it is safer than retrying a guess.
-      migrate: () => ({ byPartner: {} }),
+  persist(() => ({ byPartner: {} }) as PendingPaymentState, {
+    name: 'payment-platform.pending-payment',
+    version: 1,
+    storage: createJSONStorage(() => sessionStorage),
+    migrate: (persisted, version) => {
+      // Version 0 held one slot for all partners: keep its request, but with an unknown age it is not
+      // retried; the operator checks the list and dismisses it.
+      const old = persisted as { pending?: { partner: string; input: CreatePaymentInput } | null }
+      if (version === 0 && old.pending)
+        return { byPartner: { [old.pending.partner]: { input: old.pending.input, savedAt: 0 } } }
+      return { byPartner: {} }
     },
-  ),
+  }),
 )
 
-export interface PendingPaymentHandle {
+function write(partner: string, entry: PendingPayment | null) {
+  usePendingPaymentStore.setState((s) => {
+    const byPartner = { ...s.byPartner }
+    if (entry) byPartner[partner] = entry
+    else delete byPartner[partner]
+    return { byPartner }
+  })
+}
+
+/** What the payment dialog reports about its request; every call names the request (and so its key). */
+export interface PendingPaymentTracker {
+  /**
+   * About to send `input`: saves it first. Refuses when another request is still unresolved (its key must not
+   * be lost) or when this one is too old to retry safely.
+   */
+  begin: (input: CreatePaymentInput) => 'ok' | 'other-pending' | 'too-old'
+  /** The outcome is unknown: keep it, unless the slot now belongs to another request. */
+  keep: (input: CreatePaymentInput) => void
+  /** A definite answer: forget it, unless the slot now belongs to another request. */
+  resolve: (input: CreatePaymentInput) => void
+}
+
+export interface PendingPaymentHandle extends PendingPaymentTracker {
   /** The current partner's request that can still be retried safely, or null. */
   unresolved: CreatePaymentInput | null
   /** A request too old to retry safely: shown so the operator checks the list, then dismisses it. */
   expired: PendingPayment | null
-  /** For the dialog: the request about to be sent or still unresolved, or null once it is resolved. */
-  set: (input: CreatePaymentInput | null) => void
   dismiss: () => void
 }
 
 export function usePendingPayment(): PendingPaymentHandle {
   const partner = useIdentityStore((s) => s.identity?.partner)
   const entry = usePendingPaymentStore((s) => (partner ? s.byPartner[partner] : undefined))
-  const save = usePendingPaymentStore((s) => s.save)
-  const clear = usePendingPaymentStore((s) => s.clear)
-  // "Now" as of when the page opened (render stays pure): an hours-long threshold needs no ticking clock.
+  // "Now" for rendering, as of when the page opened (render stays pure). Sending checks the real clock.
   const [openedAt] = useState(() => Date.now())
-  const isExpired = entry !== undefined && openedAt - entry.savedAt > PENDING_PAYMENT_MAX_AGE_MS
+  const expired = entry !== undefined && isTooOld(entry, openedAt)
+  const current = () => (partner ? usePendingPaymentStore.getState().byPartner[partner] : undefined)
+  const sameKey = (e: PendingPayment | undefined, input: CreatePaymentInput) =>
+    e?.input.idempotencyKey === input.idempotencyKey
+  const save = (input: CreatePaymentInput, savedAt: number) => {
+    try {
+      if (partner) write(partner, { input, savedAt })
+    } catch {
+      // Storage refused (quota, private mode): the request is still kept in memory for this tab.
+    }
+  }
+
   return {
-    unresolved: entry && !isExpired ? entry.input : null,
-    expired: entry && isExpired ? entry : null,
-    set: (input) => {
-      // No partner means no identity: nothing can be sent, so there is nothing to keep.
-      if (!partner) return
-      if (input) save(partner, input)
-      else clear(partner)
+    unresolved: entry && !expired ? entry.input : null,
+    expired: entry && expired ? entry : null,
+    begin: (input) => {
+      // No partner means no identity, and the request itself would be refused: nothing to keep.
+      if (!partner) return 'ok'
+      const e = current()
+      if (e && !sameKey(e, input)) return 'other-pending'
+      if (e && isTooOld(e, Date.now())) return 'too-old'
+      save(input, e?.savedAt ?? Date.now())
+      return 'ok'
+    },
+    keep: (input) => {
+      const e = current()
+      if (e && !sameKey(e, input)) return
+      save(input, e?.savedAt ?? Date.now())
+    },
+    resolve: (input) => {
+      if (partner && sameKey(current(), input)) write(partner, null)
     },
     dismiss: () => {
-      if (partner) clear(partner)
+      if (partner) write(partner, null)
     },
   }
 }
