@@ -14,6 +14,8 @@ export default defineConfig({
       '/api': { target: apiUrl, changeOrigin: true },
       '/health': { target: apiUrl, changeOrigin: true },
       '/hubs': { target: apiUrl, changeOrigin: true, ws: true },
+      // The API's Hangfire dashboard (Development only, local requests only): linked from the menu in dev builds.
+      '/hangfire': { target: apiUrl, changeOrigin: true },
       // MockPaymentProvider's simulation controls (dev only; the provider has no public UI).
       '/provider': {
         target: providerUrl,
