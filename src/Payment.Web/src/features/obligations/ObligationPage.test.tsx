@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/render'
-import { obligation, server } from '../../test/server'
+import { makePayment, obligation, server } from '../../test/server'
 import { earliestDueDate, type Instalment, type Schedule } from '../schedules/api'
 import { ObligationPage } from './ObligationPage'
 
@@ -481,5 +481,84 @@ describe('Obligation page: edge cases', () => {
     expect(within(dialog).getByRole('button', { name: 'Save mine anyway' })).toBeDisabled()
     expect(await within(dialog).findByText(/bob changed this instalment/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Save mine anyway' })).toBeEnabled()
+  })
+})
+
+describe('Obligation page: new payment', () => {
+  it('creates a payment for this obligation without asking which one', async () => {
+    let body = ''
+    server.use(
+      http.post('/api/payments', async ({ request }) => {
+        body = await request.text()
+        return HttpResponse.json(makePayment({ amount: 120.5, status: 'Processing' }), {
+          status: 201,
+        })
+      }),
+    )
+    const user = renderPage(null)
+    await user.click(await screen.findByRole('button', { name: 'New payment' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New payment' })
+    expect(within(dialog).queryByLabelText('Obligation')).not.toBeInTheDocument()
+    expect(await within(dialog).findByText('LN-1001 · John Carter')).toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('Amount (USD)'), '120.50')
+    await user.click(within(dialog).getByRole('button', { name: 'Create payment' }))
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(JSON.parse(body)).toEqual({ obligationId: 1, amount: 120.5, currency: 'USD' })
+    expect(body).toContain('"amount":120.50')
+  })
+
+  it('a paid-off obligation offers no payment', async () => {
+    server.use(
+      http.get('/api/obligations/1', () =>
+        HttpResponse.json({
+          ...obligation,
+          status: 'PaidOff',
+          outstandingAmount: 0,
+          availableAmount: 0,
+        }),
+      ),
+    )
+    renderInApp(
+      <Routes>
+        <Route path="/obligations/:id" element={<ObligationPage />} />
+      </Routes>,
+      { url: '/obligations/1' },
+    )
+
+    expect(await screen.findByText(/Paid off/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New payment' })).not.toBeInTheDocument()
+  })
+
+  it('after an unknown outcome, closing and reopening resumes the same request with the same key', async () => {
+    const keys: (string | null)[] = []
+    let fail = true
+    server.use(
+      http.post('/api/payments', ({ request }) => {
+        keys.push(request.headers.get('Idempotency-Key'))
+        if (fail) return HttpResponse.json({ status: 503 }, { status: 503 })
+        return HttpResponse.json(makePayment({ amount: 40, status: 'Processing' }), { status: 201 })
+      }),
+    )
+    const user = renderPage(null)
+    await user.click(await screen.findByRole('button', { name: 'New payment' }))
+    let dialog = await screen.findByRole('dialog', { name: 'New payment' })
+    await within(dialog).findByText('LN-1001 · John Carter')
+    await user.type(within(dialog).getByLabelText('Amount (USD)'), '40')
+    await user.click(within(dialog).getByRole('button', { name: 'Create payment' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/do not know yet/)
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close (keep for retry)' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume payment' }))
+    dialog = await screen.findByRole('dialog', { name: 'New payment' })
+    expect(within(dialog).getByLabelText('Amount (USD)')).toHaveValue('40')
+
+    fail = false
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(await screen.findByRole('button', { name: 'New payment' })).toBeInTheDocument()
+    expect(new Set(keys).size).toBe(1)
   })
 })

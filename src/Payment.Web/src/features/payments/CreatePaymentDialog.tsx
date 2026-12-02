@@ -30,6 +30,8 @@ interface Props {
   resume?: CreatePaymentInput | null
   /** Reports the request whose outcome is unknown (or null once it is resolved), so it survives closing. */
   onUnresolvedChange?: (input: CreatePaymentInput | null) => void
+  /** Opened from an obligation's page: the payment is for that obligation only, no choice offered. */
+  obligationId?: number
 }
 
 /**
@@ -43,7 +45,13 @@ interface Props {
  * answers 409), and closing must not lose the key, so the unresolved request is handed to the page and
  * resumed when the dialog is opened again. While a request is in flight the dialog cannot be closed.
  */
-export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedChange }: Props) {
+export function CreatePaymentDialog({
+  onClose,
+  onCreated,
+  resume,
+  onUnresolvedChange,
+  obligationId,
+}: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const obligations = useActiveObligations()
   const createPayment = useCreatePayment()
@@ -72,7 +80,11 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedCh
           amount: resume.amount,
           faster: resume.faster ?? false,
         }
-      : { obligationId: '', amount: '', faster: false },
+      : {
+          obligationId: obligationId === undefined ? '' : String(obligationId),
+          amount: '',
+          faster: false,
+        },
   })
 
   useEffect(() => {
@@ -159,20 +171,30 @@ export function CreatePaymentDialog({ onClose, onCreated, resume, onUnresolvedCh
         <h3 id="create-payment-title">New payment</h3>
 
         <fieldset className="plain" disabled={unknownOutcome !== null}>
-          <label>
-            Obligation
-            <select
-              {...register('obligationId')}
-              aria-invalid={errors.obligationId ? true : undefined}
-            >
-              <option value="">{obligations.isPending ? 'Loading…' : 'Choose…'}</option>
-              {obligations.data?.items.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.reference} · {o.customerName} · {formatMoney(o.availableAmount)} available
-                </option>
-              ))}
-            </select>
-          </label>
+          {obligationId !== undefined ? (
+            <p className="hint">
+              {selected
+                ? `${selected.reference} · ${selected.customerName}`
+                : obligations.isPending
+                  ? 'Loading…'
+                  : 'This obligation is not active: it takes no payments.'}
+            </p>
+          ) : (
+            <label>
+              Obligation
+              <select
+                {...register('obligationId')}
+                aria-invalid={errors.obligationId ? true : undefined}
+              >
+                <option value="">{obligations.isPending ? 'Loading…' : 'Choose…'}</option>
+                {obligations.data?.items.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.reference} · {o.customerName} · {formatMoney(o.availableAmount)} available
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {errors.obligationId && <p className="field-error">{errors.obligationId.message}</p>}
 
           <label>

@@ -29,10 +29,10 @@
 | Платіж, для якого відкрито діалог refund-у | `useState` (лише id) у `PaymentsPage` | `PaymentsPage.tsx` | Сам платіж лишається в кеші запиту, у state — тільки id |
 | Ключі refund-ів із невідомим результатом | `useState` у `PaymentsPage` (мапа платіж → ключ) | `PaymentsPage.tsx` | Переживає закриття діалогу. Ігнорується, щойно рядок показує refund: спроба вже вирішена |
 | Фільтр статусу, номер сторінки | URL search params | `features/payments/usePaymentFilters.ts` | Посилання можна передати, переживає reload, працюють back/forward. URL — єдине джерело правди, у `useState` не копіюється |
-| Діалог відкрито / закрито | `useState` у `PaymentsPage` | `PaymentsPage.tsx` | Локальний UI-стан, нікому більше не потрібен |
+| Діалог відкрито / закрито | `useState` у `PaymentsPage` або `ObligationPage` | `PaymentsPage.tsx`, `ObligationPage.tsx` | Локальний UI-стан, нікому більше не потрібен. Зі сторінки зобов'язання діалог відкривається з `obligationId`: вибору зобов'язання немає |
 | Поля форми, помилки валідації | React Hook Form | `CreatePaymentDialog.tsx` | Неконтрольовані інпути без перерендеру на кожен символ; серверні помилки (ProblemDetails) мапляться назад на поля |
 | `Idempotency-Key` платежу | `useState(() => crypto.randomUUID())` у `CreatePaymentDialog` | `CreatePaymentDialog.tsx` | Один ключ на намір, стабільний між повторами |
-| Запит із невідомим результатом (мережа, 5xx, 408, 429) разом із ключем | `useState` у `PaymentsPage` (піднятий із діалогу) | `PaymentsPage.tsx` | Має пережити закриття діалогу: «Resume payment» відкриває заморожену форму з тим самим ключем |
+| Запит із невідомим результатом (мережа, 5xx, 408, 429) разом із ключем | `useState` у сторінці, що відкрила діалог (`PaymentsPage` або `ObligationPage`) | `PaymentsPage.tsx`, `ObligationPage.tsx` | Має пережити закриття діалогу: «Resume payment» відкриває заморожену форму з тим самим ключем |
 | Стан мутації (відправляється / помилка) | TanStack Query `useMutation` | `useCreatePayment` | Життєвий цикл запиту — це server state |
 | Платежі, які відстежуються до фіналу | `useState` у `PaymentsPage` + detail-запити | `usePaymentUntilFinal` | Локальний список id; самі статуси беруться з кешу detail-запитів |
 
