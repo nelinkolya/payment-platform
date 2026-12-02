@@ -95,6 +95,9 @@ describe('PaymentScrollList (keyset + virtualization)', () => {
       '/obligations/1',
     )
     expect(
+      within(row).getByRole('link', { name: 'Trace of payment p-0 in Aspire' }),
+    ).toBeInTheDocument()
+    expect(
       within(row).getByRole('button', { name: 'Copy provider transaction number' }),
     ).toBeInTheDocument()
   })

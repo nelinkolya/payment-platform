@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { useIdentityStore } from '../../identity/identityStore'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/render'
 import { makePayment, paged, server } from '../../test/server'
 import { PaymentsPage } from './PaymentsPage'
@@ -55,8 +55,24 @@ describe('PaymentsPage', () => {
       'href',
       '/obligations/1',
     )
+    expect(within(row).getByRole('link', { name: /^Trace of payment / })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/traces?filters=payment.id%3Aequals%3A'),
+    )
     const pending = screen.getByText('Maria Lopez').closest('tr')!
     expect(within(pending).getByText('—')).toBeInTheDocument()
+  })
+
+  it('has no trace column in a production build', async () => {
+    vi.stubEnv('DEV', false)
+    capturePaymentRequests(() => paged([makePayment()]))
+
+    renderInApp(<PaymentsPage />)
+
+    await screen.findByText('John Carter')
+    expect(screen.queryByRole('columnheader', { name: 'Trace' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Trace of payment / })).not.toBeInTheDocument()
+    vi.unstubAllEnvs()
   })
 
   it('keeps the status filter in the URL and resets to the first page', async () => {
