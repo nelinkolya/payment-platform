@@ -395,7 +395,9 @@ label.inline {
   opacity: 0.7;
 }
 
-.row-actions {
+/* The cell stays a table cell (display: flex on a <td> takes it out of the row: its border and height
+   stop following the row's); the buttons are laid out by a wrapper inside it. */
+.row-actions > div {
   display: flex;
   gap: 0.25rem;
   justify-content: flex-end;
