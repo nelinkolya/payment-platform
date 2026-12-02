@@ -8,6 +8,9 @@ namespace Payment.Application.Persistence.Configurations;
 
 public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligation>
 {
+    /// <summary>The longest obligation reference; a longer search term cannot be one.</summary>
+    public const int ReferenceMaxLength = 50;
+
     public const string CheckOutstandingNonNegative = "CK_Obligations_Outstanding_NonNegative";
     public const string CheckReservedWithinOutstanding = "CK_Obligations_Reserved_WithinOutstanding";
     public const string CheckOutstandingWithinPrincipal = "CK_Obligations_Outstanding_WithinPrincipal";
@@ -27,7 +30,7 @@ public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligatio
             table.HasCheckConstraint(CheckOutstandingWithinPrincipal, "[OutstandingAmount] <= [PrincipalAmount]");
         });
         builder.Property(o => o.Id).UseIdentityColumn(seed: 1000);
-        builder.Property(o => o.Reference).HasMaxLength(50).IsRequired();
+        builder.Property(o => o.Reference).HasMaxLength(ReferenceMaxLength).IsRequired();
         builder.Ignore(o => o.AvailableAmount);
 
         builder.HasOne<Partner>().WithMany().HasForeignKey(o => o.PartnerId).OnDelete(DeleteBehavior.Restrict);

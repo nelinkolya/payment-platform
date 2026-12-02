@@ -491,7 +491,7 @@ describe('Obligation page: its payments', () => {
   it('links to the payments list searched by this obligation’s reference', async () => {
     renderPage(null)
 
-    expect(await screen.findByRole('link', { name: 'Payments' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 'This obligation’s payments' })).toHaveAttribute(
       'href',
       '/payments?q=LN-1001',
     )

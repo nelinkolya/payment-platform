@@ -1,17 +1,22 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Common;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
 
-/// <summary>GET /api/payments?search=: a customer name fragment, or a transaction number (phase 5a).</summary>
+/// <summary>GET /api/payments?search=: a transaction number, a whole obligation reference, or a customer name fragment.</summary>
 [Collection(SqlServerTestGroup.Name)]
 public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlServer)
 {
     private const int MariaLopez = 2;
     private const int DavidKim = 3;
+    private const int GlobexPartnerId = 2;
+    private const int GlobexCustomerId = 4; // Sarah Thompson
 
     [Fact]
     public async Task A_name_fragment_finds_that_customers_payments_case_insensitively()
@@ -58,7 +63,7 @@ public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
     }
 
     [Fact]
-    public async Task An_obligation_reference_is_matched_whole_and_only_within_the_partner()
+    public async Task An_obligation_reference_is_matched_whole()
     {
         var obligationId = await CreateObligationAsync(1000m, customerId: DavidKim);
         await CreatePaymentAsync(obligationId, 35m);
@@ -66,14 +71,42 @@ public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
 
         // A part of a reference is no reference (and no customer name): nothing.
         Assert.Empty((await SearchAsync(reference[..^2])).Items);
+    }
 
+    [Fact]
+    public async Task Each_partner_finds_only_its_own_obligation_under_a_shared_reference()
+    {
+        // References are unique per partner, not globally: Globex may use the same one as Acme.
+        var acmeObligation = await CreateObligationAsync(1000m, customerId: DavidKim);
+        var reference = (await ReadObligationAsync(acmeObligation)).Reference;
+        var globexObligation = await CreateObligationAsync(
+            1000m,
+            partnerId: GlobexPartnerId,
+            customerId: GlobexCustomerId
+        );
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PaymentsDbContext>()
+                .Obligations.Where(o => o.Id == globexObligation)
+                .ExecuteUpdateAsync(o => o.SetProperty(x => x.Reference, reference), Ct);
+        }
+
+        var acmePayment = await CreatePaymentAsync(acmeObligation, 36m);
         using var globex = ClientFor("globex", "carol");
-        var foreign = await globex.GetFromJsonAsync<PagedResult<PaymentDetails>>(
+        using var posted = await PostPaymentAsync(globex, globexObligation, 37m);
+        Assert.Equal(HttpStatusCode.Created, posted.StatusCode);
+        var globexPayment = (await posted.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
+
+        var acmeFound = await SearchAsync(reference);
+        var globexFound = await globex.GetFromJsonAsync<PagedResult<PaymentDetails>>(
             $"/api/payments?search={Uri.EscapeDataString(reference)}",
             Json,
             Ct
         );
-        Assert.Empty(foreign!.Items);
+
+        Assert.Equal(acmePayment.Id, Assert.Single(acmeFound.Items).Id);
+        Assert.Equal(globexPayment.Id, Assert.Single(globexFound!.Items).Id);
     }
 
     [Theory]

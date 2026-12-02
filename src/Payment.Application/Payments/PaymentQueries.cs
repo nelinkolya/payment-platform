@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Persistence;
+using Payment.Application.Persistence.Configurations;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -31,7 +32,8 @@ public sealed record PaymentDetails(
 public sealed record RefundSummary(Guid Id, RefundStatus Status, string? FailureReason);
 
 /// <param name="Search">
-/// A customer name fragment, or a transaction number: our payment id or the provider's payment id.
+/// A transaction number (our payment id or the provider's payment id), a whole obligation reference, or a
+/// customer name fragment.
 /// </param>
 public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize, string? Search = null);
 
@@ -227,13 +229,18 @@ public sealed class PaymentQueries(
         }
 
         var partnerId = identity.PartnerId;
-        var obligationIds = await db
-            .Obligations.Where(o => o.PartnerId == partnerId && o.Reference == term)
-            .Select(o => o.Id)
-            .ToListAsync(cancellationToken);
-        if (obligationIds is [var obligationId])
+        if (term.Length <= ObligationConfiguration.ReferenceMaxLength)
         {
-            return payments.Where(p => p.ObligationId == obligationId);
+            // Case-insensitive through the column's collation (the database default, CI): the same rule the
+            // unique (PartnerId, Reference) index uses, so at most one obligation of the partner matches.
+            var obligationIds = await db
+                .Obligations.Where(o => o.PartnerId == partnerId && o.Reference == term)
+                .Select(o => o.Id)
+                .ToListAsync(cancellationToken);
+            if (obligationIds is [var obligationId])
+            {
+                return payments.Where(p => p.ObligationId == obligationId);
+            }
         }
 
         var pattern = "%" + EscapeLike(term) + "%";
