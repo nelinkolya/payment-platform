@@ -16,7 +16,9 @@ describe('App menu', () => {
     renderMenu()
 
     const link = await screen.findByRole('link', { name: 'Hangfire ↗' })
-    expect(link).toHaveAttribute('href', 'http://localhost:5080/hangfire') // on the API, not proxied
+    // On the API itself (whatever PAYMENT_API_URL the build had), not proxied.
+    expect(link).toHaveAttribute('href', __HANGFIRE_DASHBOARD_URL__)
+    expect(__HANGFIRE_DASHBOARD_URL__).toMatch(/^https?:\/\/[^/]+\/hangfire$/)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noreferrer')
   })
@@ -25,7 +27,8 @@ describe('App menu', () => {
     renderMenu()
 
     const link = await screen.findByRole('link', { name: 'Aspire ↗' })
-    expect(link).toHaveAttribute('href', 'http://localhost:18888')
+    expect(link).toHaveAttribute('href', __ASPIRE_DASHBOARD_URL__) // ASPIRE_DASHBOARD_URL, or its default
+    expect(__ASPIRE_DASHBOARD_URL__).toMatch(/^https?:\/\//)
     expect(link).toHaveAttribute('target', '_blank')
   })
 
