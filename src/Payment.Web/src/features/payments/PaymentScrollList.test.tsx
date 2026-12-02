@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -79,6 +79,20 @@ describe('PaymentScrollList (keyset + virtualization)', () => {
     expect(await screen.findByText('100 loaded, more as you scroll')).toBeInTheDocument()
     expect(renderedRows()).toBeGreaterThan(0)
     expect(renderedRows()).toBeLessThanOrEqual(10 + 2 * 8) // the viewport plus the overscan, not 100
+  })
+
+  it('each row has the provider transaction column, with its copy button', async () => {
+    serveTwoSlices()
+    renderInApp(<PaymentScrollList filters={{ status: undefined, search: undefined }} />)
+
+    expect(
+      await screen.findByRole('columnheader', { name: 'Provider transaction' }),
+    ).toBeInTheDocument()
+    const row = document.querySelector('[data-payment-id="p-0"]') as HTMLElement
+    expect(within(row).getByText('prov-1')).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Copy provider transaction number' }),
+    ).toBeInTheDocument()
   })
 
   it('asks for the next slice with the cursor when the end comes into view', async () => {
