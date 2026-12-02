@@ -82,7 +82,7 @@ public sealed class ProviderTraceTests(SqlServerFixture sqlServer) : IAsyncLifet
         {
             traceId = submission.TraceId;
             Assert.IsType<ProviderSubmission.Accepted>(
-                await client.SubmitAsync(Guid.NewGuid(), Money.FromDecimal(12m), Ct)
+                await client.SubmitAsync(Guid.NewGuid(), Money.FromDecimal(12m), PaymentRouting.Standard, Ct)
             );
         }
 

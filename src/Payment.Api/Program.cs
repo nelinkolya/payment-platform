@@ -18,6 +18,11 @@ builder.Services.AddScoped<Payment.Application.Abstractions.ICurrentIdentity>(sp
 );
 builder.Services.AddExceptionHandler<ApplicationExceptionHandler>();
 builder.Services.AddHostedService<OutboxWorker>();
+
+// Live updates (ADR 0018): SignalR hub + the relay that publishes committed notifications.
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<Payment.Api.Live.NotificationPublisher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Payment.Api.Live.NotificationPublisher>());
 builder.AddBackgroundJobs();
 
 // Throw binding failures in every environment so they get the same ProblemDetails `code` as other 400s.
@@ -36,6 +41,17 @@ app.UseStatusCodePages();
 
 app.MapDefaultEndpoints();
 app.MapPaymentPlatformApi();
+app.MapHub<Payment.Api.Live.NotificationsHub>(Payment.Api.Live.NotificationsHub.Path);
+
+// E2E setup and demo tools: Development only. The integration tests (environment "Testing") may switch them on
+// to test them; no other environment can, whatever its configuration says.
+if (
+    app.Environment.IsDevelopment()
+    || (app.Environment.IsEnvironment("Testing") && app.Configuration.GetValue("DevelopmentApi:Enabled", false))
+)
+{
+    app.MapDevelopmentApi();
+}
 app.UseBackgroundJobs();
 
 // Local development and tests only: apply EF Core migrations (including seed data) at startup.

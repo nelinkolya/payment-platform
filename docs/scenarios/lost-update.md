@@ -88,7 +88,7 @@ Both are safe: no lost update. Both are unusable without a retry loop, because t
 **Optimistic concurrency (`rowversion`) is the same story, but cheap.**
 - EF adds `WHERE RowVersion = @original` to the `UPDATE` and throws `DbUpdateConcurrencyException` when no row matches.
 - Without a retry, 9 of 10 requests fail on every contended round.
-- With "re-read and try again", it is correct, at the cost of about 450 retries in 200 requests. This is the right tool when conflicts are rare, for example two operators editing the same schedule (phase 6). It is the wrong tool for a hot counter that many requests change at once.
+- With "re-read and try again", it is correct, at the cost of about 450 retries in 200 requests. This is the right tool when conflicts are rare, for example two operators editing the same schedule (phase 7). It is the wrong tool for a hot counter that many requests change at once.
 
 **Atomic conditional `UPDATE` and `UPDLOCK` are both correct with no retries.**
 

@@ -19,7 +19,7 @@ namespace Payment.IntegrationTests.Payments;
 /// <remarks>
 /// "Died" is <see cref="CommandGate.CrashBefore"/>: the command that would have saved the result throws, and
 /// the open transaction rolls back, as SQL Server does when the connection of a killed process drops. Killing
-/// the real process is phase 8.
+/// the real process: ProviderTests/Extended/ProcessCrashTests (phase 8).
 /// </remarks>
 [Collection(SqlServerTestGroup.Name)]
 public sealed class CrashRecoveryTests(SqlServerFixture sqlServer) : ApiTestBase(sqlServer)

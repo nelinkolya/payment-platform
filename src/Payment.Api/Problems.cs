@@ -37,6 +37,21 @@ internal sealed partial class ApplicationExceptionHandler(
     ILogger<ApplicationExceptionHandler> logger
 ) : IExceptionHandler
 {
+    /// <summary>
+    /// Domain rules about the request's own values (an amount, a date) rather than the resource's state: 400,
+    /// not 409 (spec §8).
+    /// </summary>
+    private static readonly HashSet<string> BadRequestCodes =
+    [
+        "invalid_amount",
+        "invalid_due_date",
+        "not_a_business_day",
+        "invalid_instalment_count",
+        "instalment_too_small",
+        "calendar_not_available",
+        "invalid_account",
+    ];
+
     /// <summary>nginx's "client closed request": nobody is waiting for this response.</summary>
     public const int ClientClosedRequest = 499;
 
@@ -91,15 +106,27 @@ internal sealed partial class ApplicationExceptionHandler(
                 notFound.Message,
                 "not_found"
             ),
+            PreconditionFailedException stale => Problem(
+                StatusCodes.Status412PreconditionFailed,
+                "Precondition failed",
+                stale.Message,
+                "version_mismatch"
+            ),
+            PreconditionRequiredException required => Problem(
+                StatusCodes.Status428PreconditionRequired,
+                "Precondition required",
+                required.Message,
+                "if_match_required"
+            ),
             OperatorRequiredException operatorRequired => Problem(
                 StatusCodes.Status401Unauthorized,
                 "Unauthorized",
                 operatorRequired.Message,
                 "operator_required"
             ),
-            DomainException { Code: "invalid_amount" } domain => Problem(
+            DomainException domain when BadRequestCodes.Contains(domain.Code) => Problem(
                 StatusCodes.Status400BadRequest,
-                "Invalid amount",
+                domain.Code == "invalid_amount" ? "Invalid amount" : "Bad request",
                 domain.Message,
                 domain.Code
             ),

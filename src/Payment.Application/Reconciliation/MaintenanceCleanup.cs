@@ -28,11 +28,17 @@ public sealed record CleanupResult(
     int OutboxMessages,
     int InboxMessages,
     int ReconciliationChecks,
-    int RefundReconciliationChecks
+    int RefundReconciliationChecks,
+    int Notifications = 0
 );
 
 /// <summary>Deletes what has outlived its purpose (ADR 0007). Never touches anything still in progress.</summary>
-public sealed class MaintenanceCleanup(PaymentsDbContext db, IOptions<CleanupOptions> options, TimeProvider time)
+public sealed class MaintenanceCleanup(
+    PaymentsDbContext db,
+    IOptions<CleanupOptions> options,
+    IOptions<Notifications.NotificationOptions> notificationOptions,
+    TimeProvider time
+)
 {
     /// <summary>Small batches: short transactions, no lock escalation that would block the hot tables.</summary>
     private const int BatchSize = 1000;
@@ -86,6 +92,12 @@ public sealed class MaintenanceCleanup(PaymentsDbContext db, IOptions<CleanupOpt
             ),
             cancellationToken
         );
-        return new CleanupResult(keys, outbox, inbox, checks, refundChecks);
+        // Published dashboard hints have no further use (ADR 0018).
+        var notificationsBefore = now - notificationOptions.Value.Retention;
+        var notifications = await DeleteInBatchesAsync(
+            db.Notifications.Where(n => n.PublishedAt != null && n.PublishedAt <= notificationsBefore),
+            cancellationToken
+        );
+        return new CleanupResult(keys, outbox, inbox, checks, refundChecks, notifications);
     }
 }

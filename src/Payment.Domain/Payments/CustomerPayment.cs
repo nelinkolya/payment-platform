@@ -61,6 +61,35 @@ public sealed class CustomerPayment
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>Set for a scheduled debit (phase 6c): the instalment it collects.</summary>
+    public Guid? InstalmentId { get; private set; }
+
+    /// <summary>Set for a scheduled debit: the mandate that authorises it.</summary>
+    public Guid? MandateId { get; private set; }
+
+    /// <summary>Sent on the provider's faster route (decided without the processing delay).</summary>
+    public bool Faster { get; private set; }
+
+    /// <summary>
+    /// A scheduled debit of <paramref name="instalmentId"/> under <paramref name="mandateId"/>, whose amount the
+    /// caller has already reserved on the obligation (ADR 0004, ADR 0016). Saved in the same transaction.
+    /// </summary>
+    public static CustomerPayment CreateScheduled(
+        int partnerId,
+        int obligationId,
+        int systemOperatorId,
+        Money amount,
+        Guid instalmentId,
+        Guid mandateId,
+        DateTimeOffset now
+    )
+    {
+        var payment = CreateReserved(partnerId, obligationId, systemOperatorId, amount, now);
+        payment.InstalmentId = instalmentId;
+        payment.MandateId = mandateId;
+        return payment;
+    }
+
     /// <summary>
     /// Creates a payment and reserves its amount on the obligation. Both must be saved together.
     /// </summary>
@@ -92,10 +121,14 @@ public sealed class CustomerPayment
         int obligationId,
         int operatorId,
         Money amount,
-        DateTimeOffset now
+        DateTimeOffset now,
+        bool faster = false
     ) =>
         amount.IsPositive
             ? new CustomerPayment(Guid.CreateVersion7(now), partnerId, obligationId, operatorId, amount, now)
+            {
+                Faster = faster,
+            }
             : throw new DomainException("invalid_amount", "Payment amount must be positive.");
 
     /// <summary>

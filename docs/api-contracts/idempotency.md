@@ -4,7 +4,13 @@
 
 Дослідження й рішення: [docs/scenarios/idempotency.md](../scenarios/idempotency.md).
 
+Відбиток `create-payment` — `(obligationId, amount, currency)`, а з фази 6c ще `|faster`, лише коли `faster: true`: той самий ключ зі зміненим маршрутом — інший запит (409).
+
 Той самий контракт діє для `POST /api/payments/{id}/refund` (фаза 4e, [ADR 0009](../adr/0009-refunds.md)). Там операція `refund-payment`, відбиток — id платежу, а результат — refund (201 `Location: /api/refunds/{id}`). Другий refund того самого платежу під **іншим** ключем, поки перший не `Failed`, отримує 409 `refund_already_requested`. Цю відмову, як і будь-яку іншу, ключ не витрачає.
+
+І для `POST /api/obligations/{id}/schedule` (фаза 6a, [ADR 0014](../adr/0014-payment-schedule.md)): операція `create-schedule`, відбиток — `(obligationId, instalmentCount, firstDueDate)`, результат — графік (201 `Location: /api/obligations/{id}/schedule`). Другий графік того самого зобов'язання під іншим ключем — 409 `schedule_already_exists`, ключ не витрачається.
+
+І для `POST /api/obligations/{id}/mandate` (фаза 6b, [ADR 0015](../adr/0015-mandates.md)): операція `create-mandate`, відбиток — `(obligationId, accountLast4)`, результат — mandate (201 `Location: /api/obligations/{id}/mandate`, часто ще `Pending`: реєстрація в провайдера йде через outbox). Другий живий mandate під іншим ключем — 409 `mandate_already_exists`, ключ не витрачається.
 
 ## Ключ
 

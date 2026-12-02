@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Common;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
+using Payment.Domain.Payments;
 
 namespace Payment.Application.Payments;
 
@@ -62,6 +64,29 @@ public sealed class PaymentCompletion(PaymentsDbContext db, ObligationBalances b
             {
                 db.LedgerEntries.Add(entry);
             }
+
+            Notifications.Notifications.Add(
+                db,
+                obligation.PartnerId,
+                ChangeKinds.Payments | ChangeKinds.Obligations,
+                time.GetUtcNow()
+            );
+
+            // The schedule follows (ADR 0014, ADR 0016): a scheduled debit settles its instalment (paid or missed);
+            // a customer's own payment covers instalments already due, then trims from the end; and the schedule
+            // never plans more than is owed. Under the same obligation lock as schedule edits and debits.
+            var schedule = await db
+                .PaymentSchedules.Include(s => s.Instalments)
+                .SingleOrDefaultAsync(s => s.ObligationId == obligationId, cancellationToken);
+            schedule?.ApplyPayment(
+                payment.Id,
+                payment.InstalmentId,
+                payment.Status == PaymentStatus.Succeeded,
+                payment.Amount,
+                obligation.OutstandingAmount,
+                Domain.Calendar.BusinessTime.DateAt(time.GetUtcNow()),
+                time.GetUtcNow()
+            );
 
             await db.SaveChangesAsync(cancellationToken);
         }

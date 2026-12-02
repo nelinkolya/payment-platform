@@ -39,6 +39,8 @@ public sealed class OutboxMessage
 {
     public const string SubmitPayment = "submit-payment";
     public const string SubmitRefund = "submit-refund";
+    public const string RegisterMandate = "register-mandate";
+    public const string RevokeMandate = "revoke-mandate";
     public const int MaxErrorLength = 500;
 
     private OutboxMessage() { }
@@ -47,10 +49,29 @@ public sealed class OutboxMessage
         : this(type, paymentId, null, createdAt, dueAt) { }
 
     public OutboxMessage(string type, Guid paymentId, Guid? refundId, DateTimeOffset createdAt, DateTimeOffset dueAt)
+        : this(type, (Guid?)paymentId, refundId, null, createdAt, dueAt) { }
+
+    /// <summary>A message about a mandate (<see cref="RegisterMandate"/>, <see cref="RevokeMandate"/>).</summary>
+    public static OutboxMessage ForMandate(
+        string type,
+        Guid mandateId,
+        DateTimeOffset createdAt,
+        DateTimeOffset dueAt
+    ) => new(type, null, null, mandateId, createdAt, dueAt);
+
+    private OutboxMessage(
+        string type,
+        Guid? paymentId,
+        Guid? refundId,
+        Guid? mandateId,
+        DateTimeOffset createdAt,
+        DateTimeOffset dueAt
+    )
     {
         Type = type;
         PaymentId = paymentId;
         RefundId = refundId;
+        MandateId = mandateId;
         CreatedAt = createdAt;
         NextAttemptAt = dueAt;
         // The trace of the request that wrote the message: its dispatch continues that trace (ADR 0010).
@@ -61,8 +82,14 @@ public sealed class OutboxMessage
 
     public string Type { get; private set; } = null!;
 
-    /// <summary>The payment the message is about (for a refund: the refunded payment).</summary>
-    public Guid PaymentId { get; private set; }
+    /// <summary>The payment the message is about (for a refund: the refunded payment); null for a mandate.</summary>
+    public Guid? PaymentId { get; private set; }
+
+    /// <summary>Set for the mandate messages: the mandate to register or revoke.</summary>
+    public Guid? MandateId { get; private set; }
+
+    /// <summary>What the message is about, for logs and traces: the mandate, the refund or the payment.</summary>
+    public Guid SubjectId => MandateId ?? RefundId ?? PaymentId ?? Guid.Empty;
 
     /// <summary>Set for <see cref="SubmitRefund"/>: the refund to submit.</summary>
     public Guid? RefundId { get; private set; }
@@ -83,6 +110,19 @@ public sealed class OutboxMessage
     public Guid? ClaimToken { get; private set; }
 
     public DateTimeOffset? ProcessedAt { get; private set; }
+
+    /// <summary>
+    /// When an attempt last reached the point of calling the provider (set before the call). A message seen with
+    /// this set has possibly been delivered already, even if no attempt was counted (the process died after the
+    /// provider accepted but before recording it): a refusal then proves nothing.
+    /// </summary>
+    public DateTimeOffset? SentAt { get; private set; }
+
+    /// <summary>
+    /// No earlier attempt could have reached the provider: neither counted nor started. Only then is an outright
+    /// refusal proof that nothing was charged (or registered).
+    /// </summary>
+    public bool IsFirstDelivery => Attempts == 0 && SentAt is null;
 
     public string? LastError { get; private set; }
 }

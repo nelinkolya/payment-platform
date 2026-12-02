@@ -3,6 +3,12 @@ namespace Payment.Domain.Partners;
 /// <summary>A dashboard user working on behalf of a partner (spec §5).</summary>
 public sealed class Operator
 {
+    /// <summary>
+    /// The code of each partner's system operator: the author of scheduled debits (ADR 0016). Not a dashboard
+    /// user: it cannot be chosen in the dashboard or sent as <c>X-Operator-Id</c>.
+    /// </summary>
+    public const string SystemCode = "system";
+
     private Operator() { }
 
     public Operator(int id, int partnerId, string code, string name)

@@ -306,32 +306,39 @@ Timeout не означає Failed: провайдер міг провести �
 
 Вимірювати час SQL-запитів, execution plans, обсяг відповідей, DOM elements, рендери та responsiveness (React DevTools Profiler, Chrome Performance). Keyset pagination — зі стабільним сортуванням і унікальним tie-breaker. Результати «до / після» — у `docs/scenarios/`.
 
-### Фаза 6. Optimistic concurrency та SignalR
+### Фаза 6. Mandates та Scheduled Payments
+
+Йде перед optimistic concurrency, бо дає ресурси, які оператори справді редагують: графік платежів і заплановані списання. Редагування у фазі 6 навмисно наївне (останній запис перемагає); втрачене редагування відтворює й виправляє фаза 7.
+
+- [x] Mock provider: `POST /mandates`, `POST /mandates/{id}/revoke` (6b).
+- [x] Створення та відкликання mandate у застосунку: outbox, ідемпотентність, один живий mandate на зобов'язання (6b).
+- [x] Графік платежів (`PaymentSchedule`): розподіл суми за spec §2, редагування дат і сум, скасування запланованого списання — наївно, без `rowversion` (6a).
+- [x] Планування платежів з урахуванням вихідних та свят: наступний робочий день, свята ФРС у `BankHolidays` (6a).
+- [x] Partial payments, early repayment, faster payments (окремий маршрут у симуляції) (6c: ручний платіж покриває частини зі строком, решта обрізає з кінця; `faster`).
+- [x] Перерахунок графіка після дострокового платежу: обрізання з кінця в `PaymentCompletion` (6a).
+- [x] Конкуренція ручного й автоматичного платежу (перевикористати механізми фаз 2–3) (6c, `ConcurrentDebitTests`).
+- [x] Повторний запуск Hangfire job після падіння сервісу (6c: стан частини під lock + унікальний індекс).
+- [x] Стабільний ключ для кожного запланованого списання (6c: частина графіка — `UX_Payments_Instalment_Live`).
+
+Використовувати `TimeProvider` і контрольований календар для тестування. Timezone — America/New_York, календар — свята Federal Reserve (spec §6), перенесення — на наступний робочий день.
+
+Фаза 6 розбита на PR: **6a** — графік платежів, календар робочих днів, обрізання графіка після дострокового погашення, сторінка зобов'язання в UI ([ADR 0014](adr/0014-payment-schedule.md), [scenarios/payment-schedule.md](scenarios/payment-schedule.md)); **6b** — mandates: провайдер, реєстрація й відкликання через outbox, UI ([ADR 0015](adr/0015-mandates.md), [scenarios/mandates.md](scenarios/mandates.md)); **6c** — автоматичні списання за графіком ([ADR 0016](adr/0016-scheduled-debits.md), [scenarios/scheduled-debits.md](scenarios/scheduled-debits.md)).
+
+### Фаза 7. Optimistic concurrency та SignalR
 
 Відкрити застосунок у двох браузерах під різними операторами.
 
-- [ ] Два оператори одночасно редагують графік.
-- [ ] Один скасовує платіж, інший підтверджує його.
-- [ ] Webhook змінює статус під час редагування.
-- [ ] SignalR від'єднується під час обробки.
-- [ ] Після reconnect клієнт отримує актуальний стан через refetch.
+- [x] Два оператори одночасно редагують графік (7a: rowversion, If-Match → 412, UI конфлікту).
+- [x] Один скасовує заплановане списання, інший підтверджує його (або його запускає Hangfire job): скасування з версією, змінена списанням частина → 412 (7a).
+- [x] Webhook змінює статус під час редагування: обрізання графіка платежем змінює rowversion → застаріле редагування 412 (7a).
+- [x] SignalR від'єднується під час обробки: підказки за час відключення втрачені свідомо, опитування — запасний шлях (7b).
+- [x] Після reconnect клієнт отримує актуальний стан через refetch (7b, Playwright `live-updates.spec.ts`).
+
+Фаза 7 розбита на PR: **7a** — optimistic concurrency ([ADR 0017](adr/0017-optimistic-concurrency.md), [scenarios/lost-edit.md](scenarios/lost-edit.md)); **7b** — SignalR ([ADR 0018](adr/0018-live-updates.md), [scenarios/live-updates.md](scenarios/live-updates.md)).
 
 Реалізувати `rowversion` через EF Core (`IsRowVersion()`), `DbUpdateConcurrencyException`, ETag / If-Match, HTTP 412 для невідповідності If-Match і 409 для бізнес-конфліктів, SignalR events (публікація після commit через outbox), TanStack Query invalidation, UI для вирішення конфліктів. Розрізняти optimistic concurrency на backend та optimistic UI updates на frontend.
 
-- [ ] Playwright-тест із двома browser contexts.
-
-### Фаза 7. Mandates та Scheduled Payments
-
-- [ ] Mock provider: `POST /mandates`, `POST /mandates/{id}/revoke`.
-- [ ] Створення та відкликання mandate у застосунку.
-- [ ] Планування платежів з урахуванням вихідних та свят.
-- [ ] Partial payments, early repayment, faster payments (окремий маршрут у симуляції).
-- [ ] Перерахунок графіка після дострокового платежу.
-- [ ] Конкуренція ручного й автоматичного платежу (перевикористати механізми фаз 2–3).
-- [ ] Повторний запуск Hangfire job після падіння сервісу.
-- [ ] Стабільний ключ для кожного запланованого списання.
-
-Використовувати `TimeProvider` і контрольований календар для тестування. Timezone — America/New_York, календар — свята Federal Reserve (spec §6); лишилось визначити правило перенесення платежу на робочий день.
+- [x] Playwright-тест із двома browser contexts (`schedule-conflict.spec.ts`, 7a).
 
 ### Фаза 8. Extended pipeline та завершення
 
@@ -348,10 +355,10 @@ Timeout не означає Failed: провайдер міг провести �
 | Playwright E2E | Так | Так |
 | k6 load testing | — | Так |
 
-- [ ] Extended workflow (`schedule` + `workflow_dispatch`).
-- [ ] Crash recovery тест (зупинка процесу / контейнера посеред обробки).
-- [ ] k6 сценарії.
-- [ ] Підсумкові ADR, README з «історіями для співбесіди»: проблема → як відтворив → варіанти → вибір → тест.
+- [x] Extended workflow (`schedule` + `workflow_dispatch`): `.github/workflows/extended.yml` ([ADR 0019](adr/0019-test-pipelines.md)).
+- [x] Crash recovery тест (зупинка процесу / контейнера посеред обробки): `ProcessCrashTests` — kill -9 Payment API після списання.
+- [x] k6 сценарії: `tests/LoadTests/payments.js` (створення, повтори з ключем, читання; пороги latency й коректності).
+- [x] Підсумкові ADR, README з «історіями для співбесіди»: проблема → як відтворив → варіанти → вибір → тест.
 
 Критичні інтеграційні тести — зі справжнім SQL Server через Testcontainers.MsSql, а не EF InMemory. Перевіряти HTTP responses, кінцевий стан БД, ledger entries та фактичні списання у provider. Не покладатися на випадкові затримки для відтворення race condition.
 
@@ -375,8 +382,8 @@ Timeout не означає Failed: провайдер міг провести �
 | Idempotency contract | 3 | Критичний |
 | Concurrency fix | 2 | Високий |
 | Idempotency | 3 | Високий |
-| Payment flow | 4, 7 | Середній |
-| Conflict and live updates | 6 | Середній |
+| Payment flow | 4, 6 | Середній |
+| Conflict and live updates | 7 | Середній |
 | AI workflow | Наскрізно | Середній |
 
 Розподіл навчального часу: React та frontend architecture — 40%; concurrency та idempotency — 25%; testing та CI — 20%; payment flows та інфраструктура — 15%.
@@ -387,4 +394,4 @@ Timeout не означає Failed: провайдер міг провести �
 
 ## 10. Наступний крок
 
-Фаза 6: optimistic concurrency (`If-Match` / 412, rowversion) і SignalR для живих оновлень замість опитування (у тому числі довгого списку «Scroll»), reconnect із refetch, Playwright із двома browser contexts. Фаза 5 завершена (5a, 5b; [ADR 0011](adr/0011-cancellation.md), [ADR 0012](adr/0012-large-lists.md)).
+Усі фази плану завершено (0–8). Можливі продовження поза планом: часткові refund-и, перестворення графіка після refund-у, reconciliation для mandate-ів, backplane для SignalR при кількох екземплярах API.

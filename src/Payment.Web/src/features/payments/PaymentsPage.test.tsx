@@ -36,6 +36,29 @@ describe('PaymentsPage', () => {
     expect(requests[0].headers.get('X-Operator-Id')).toBe('alice')
   })
 
+  it('shows each payment’s provider transaction number with a copy button, or a dash without one', async () => {
+    capturePaymentRequests(() =>
+      paged([
+        makePayment({ providerPaymentId: '3f2a6b1c-8d4e-4f5a-9b6c-7d8e9f0a9c1d' }),
+        makePayment({ customerName: 'Maria Lopez', providerPaymentId: null, status: 'Reserved' }),
+      ]),
+    )
+
+    renderInApp(<PaymentsPage />)
+
+    const row = (await screen.findByText('John Carter')).closest('tr')!
+    expect(within(row).getByText('3f2a6b1c-8d4e-4f5a-9b6c-7d8e9f0a9c1d')).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: 'Copy provider transaction number' }),
+    ).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: 'LN-1001' })).toHaveAttribute(
+      'href',
+      '/obligations/1',
+    )
+    const pending = screen.getByText('Maria Lopez').closest('tr')!
+    expect(within(pending).getByText('—')).toBeInTheDocument()
+  })
+
   it('keeps the status filter in the URL and resets to the first page', async () => {
     const requests = capturePaymentRequests((url) =>
       paged(

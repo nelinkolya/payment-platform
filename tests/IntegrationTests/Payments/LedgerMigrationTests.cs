@@ -54,8 +54,25 @@ public sealed class LedgerMigrationTests(SqlServerFixture sqlServer)
         var open = CustomerPayment.Create(obligation, operatorId, Money.FromDecimal(100m), now);
         settled.Complete(obligation, true, "p-1", null, now); // the entry it returns is not saved: no table yet
         declined.Complete(obligation, false, "p-2", "insufficient_funds", now);
-        db.Payments.AddRange(settled, declined, open);
-        await db.SaveChangesAsync(Ct);
+        await db.SaveChangesAsync(Ct); // the obligation's balance after those payments
+
+        // The payments themselves with the columns of that schema only: the current model has columns added
+        // since (InstalmentId, MandateId, Faster, phase 6c) that this old table does not have.
+        foreach (var payment in new[] { settled, declined, open })
+        {
+            await db.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO dbo.Payments
+                    (Id, PartnerId, ObligationId, CreatedByOperatorId, Amount, Currency, Status,
+                     ProviderPaymentId, FailureReason, CreatedAt, UpdatedAt)
+                VALUES
+                    ({payment.Id}, {payment.PartnerId}, {payment.ObligationId}, {payment.CreatedByOperatorId},
+                     {payment.Amount.Amount}, {payment.Currency}, {payment.Status.ToString()},
+                     {payment.ProviderPaymentId}, {payment.FailureReason}, {payment.CreatedAt}, {payment.UpdatedAt})
+                """,
+                Ct
+            );
+        }
 
         await migrator.MigrateAsync(cancellationToken: Ct);
 

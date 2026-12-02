@@ -6,8 +6,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Payments;
 using Payment.Application.Persistence;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 using Payment.Domain;
 using Payment.Domain.Obligations;
+using Payment.Domain.Schedules;
 
 namespace Payment.TestInfrastructure;
 
@@ -34,13 +36,16 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
     /// <summary>Extra configuration for the API host of this test class.</summary>
     protected virtual IReadOnlyDictionary<string, string?>? Settings => null;
 
+    /// <summary>The host's clock; null keeps the real one. A fixed clock makes business dates deterministic.</summary>
+    protected virtual TimeProvider? Time => null;
+
     protected FakePaymentProvider Provider => Factory.Provider;
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public ValueTask InitializeAsync()
     {
-        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name), settings: Settings);
+        Factory = new PaymentApiFactory(sqlServer.GetConnectionString(GetType().Name), settings: Settings, time: Time);
         _ = Factory.Server; // start the host now: applies migrations
         return ValueTask.CompletedTask;
     }
@@ -54,17 +59,23 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         }
         catch (Exception ex)
         {
-            // Rare NullReferenceException while stopping the host under heavy parallel load (open issue,
-            // docs/scenarios/outbox-inbox.md). Still a failure, but with the whole chain, including
-            // AggregateException inner exceptions from hosted services, so the source can be found.
+            // Any failure while stopping the host, with the whole chain (including AggregateException inner
+            // exceptions from hosted services). The former "rare NRE" here came from clients created
+            // concurrently; see PaymentApiFactory.CreateClient.
             throw new InvalidOperationException("Stopping the test host failed: " + ex, ex);
         }
     }
 
+    /// <summary>
+    /// A client with no identity headers (e.g. the provider's webhooks). Safe from any thread: the factory's
+    /// CreateClient is (see PaymentApiFactory).
+    /// </summary>
+    protected HttpClient NewClient() => Factory.CreateClient();
+
     /// <summary>A client acting as a partner (and optionally an operator) via the spec §5 headers.</summary>
     protected HttpClient ClientFor(string? partner = "acme", string? @operator = "alice")
     {
-        var client = Factory.CreateClient();
+        var client = NewClient();
         if (partner is not null)
         {
             client.DefaultRequestHeaders.Add("X-Partner-Id", partner);
@@ -203,7 +214,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
         string? eventId = null
     )
     {
-        using var client = Factory.CreateClient();
+        using var client = NewClient();
         return await client.PostAsJsonAsync(
             "/api/webhooks/provider",
             new
@@ -232,7 +243,7 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
     )
     {
         var type = "payment." + status;
-        using var client = Factory.CreateClient();
+        using var client = NewClient();
         return await client.PostAsJsonAsync(
             "/api/webhooks/provider",
             new
@@ -244,6 +255,172 @@ public abstract class ApiTestBase(SqlServerFixture sqlServer) : IAsyncLifetime
                 merchantReference = paymentId,
                 declineReason,
             },
+            Ct
+        );
+    }
+
+    /// <summary>A schedule created over HTTP (201) with a fresh key.</summary>
+    protected async Task<ScheduleDetails> CreateScheduleAsync(int obligationId, int count, DateOnly firstDueDate)
+    {
+        using var response = await PostScheduleAsync(obligationId, count, firstDueDate);
+        Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
+        return await ReadScheduleResponseAsync(response);
+    }
+
+    /// <summary>POST /api/obligations/{id}/schedule; a fresh Idempotency-Key unless one is given.</summary>
+    protected async Task<HttpResponseMessage> PostScheduleAsync(
+        int obligationId,
+        int count,
+        DateOnly firstDueDate,
+        string? key = null,
+        bool sendKey = true,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/obligations/{obligationId}/schedule")
+        {
+            Content = JsonContent.Create(new { instalmentCount = count, firstDueDate }),
+        };
+        if (sendKey)
+        {
+            request.Headers.Add("Idempotency-Key", key ?? Guid.NewGuid().ToString());
+        }
+
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>
+    /// PUT an instalment. If-Match: <paramref name="ifMatch"/> if given; otherwise the instalment's current version,
+    /// as an operator with an up-to-date screen would send; <paramref name="sendIfMatch"/> false sends none.
+    /// </summary>
+    protected async Task<HttpResponseMessage> PutInstalmentAsync(
+        int obligationId,
+        Guid instalmentId,
+        DateOnly dueDate,
+        decimal amount,
+        HttpClient? client = null,
+        string? ifMatch = null,
+        bool sendIfMatch = true
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put,
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}"
+        )
+        {
+            Content = JsonContent.Create(new { dueDate, amount }),
+        };
+        await AddIfMatchAsync(request, instalmentId, ifMatch, sendIfMatch);
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>Cancel an instalment; If-Match as for <see cref="PutInstalmentAsync"/>.</summary>
+    protected async Task<HttpResponseMessage> CancelInstalmentAsync(
+        int obligationId,
+        Guid instalmentId,
+        HttpClient? client = null,
+        string? ifMatch = null,
+        bool sendIfMatch = true
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/obligations/{obligationId}/schedule/instalments/{instalmentId}/cancel"
+        );
+        await AddIfMatchAsync(request, instalmentId, ifMatch, sendIfMatch);
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>The instalment's current version as an ETag (what GET schedule shows), or a dummy if it has none.</summary>
+    protected async Task<string> CurrentVersionAsync(Guid instalmentId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        var version = await db
+            .ScheduledInstalments.Where(i => i.Id == instalmentId)
+            .Select(i => i.Version)
+            .SingleOrDefaultAsync(Ct);
+        return Payment.Application.Common.EntityTags.Format(version ?? [0]);
+    }
+
+    private async Task AddIfMatchAsync(HttpRequestMessage request, Guid instalmentId, string? ifMatch, bool send)
+    {
+        if (send)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", ifMatch ?? await CurrentVersionAsync(instalmentId));
+        }
+    }
+
+    protected static async Task<ScheduleDetails> ReadScheduleResponseAsync(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<ScheduleDetails>(Json, Ct))!;
+
+    protected async Task<PaymentSchedule> ReadScheduleAsync(int obligationId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        return await db
+            .PaymentSchedules.AsNoTracking()
+            .Include(s => s.Instalments)
+            .SingleAsync(s => s.ObligationId == obligationId, Ct);
+    }
+
+    protected async Task<int> ScheduleCountAsync(int obligationId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        return await db.PaymentSchedules.CountAsync(s => s.ObligationId == obligationId, Ct);
+    }
+
+    /// <summary>POST /api/obligations/{id}/mandate; a fresh Idempotency-Key unless one is given.</summary>
+    protected async Task<HttpResponseMessage> PostMandateAsync(
+        int obligationId,
+        string accountLast4,
+        string? key = null,
+        HttpClient? client = null
+    )
+    {
+        using var own = client is null ? ClientFor() : null;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/obligations/{obligationId}/mandate")
+        {
+            Content = JsonContent.Create(new { accountLast4 }),
+        };
+        request.Headers.Add("Idempotency-Key", key ?? Guid.NewGuid().ToString());
+        return await (client ?? own!).SendAsync(request, Ct);
+    }
+
+    /// <summary>
+    /// POST /api/obligations/{id}/mandates/{mandateId}/revoke. Without <paramref name="mandateId"/>: the
+    /// obligation's live mandate, else its newest (or a random id if it has none, which answers 404).
+    /// </summary>
+    protected async Task<HttpResponseMessage> RevokeAsync(
+        int obligationId,
+        HttpClient? client = null,
+        Guid? mandateId = null
+    )
+    {
+        if (mandateId is null)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+            mandateId = await db
+                .Mandates.Where(m => m.ObligationId == obligationId)
+                .OrderByDescending(m =>
+                    m.Status == Payment.Domain.Mandates.MandateStatus.Pending
+                    || m.Status == Payment.Domain.Mandates.MandateStatus.Active
+                )
+                .ThenByDescending(m => m.CreatedAt)
+                .Select(m => (Guid?)m.Id)
+                .FirstOrDefaultAsync(Ct)
+                ?? Guid.NewGuid();
+        }
+
+        using var own = client is null ? ClientFor() : null;
+        return await (client ?? own!).PostAsync(
+            $"/api/obligations/{obligationId}/mandates/{mandateId}/revoke",
+            content: null,
             Ct
         );
     }

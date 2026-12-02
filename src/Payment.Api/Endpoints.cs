@@ -3,9 +3,11 @@ using Microsoft.AspNetCore.Mvc;
 using Payment.Api.Identity;
 using Payment.Application.Idempotency;
 using Payment.Application.Identities;
+using Payment.Application.Mandates;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 using Payment.Domain.Obligations;
 using Payment.Domain.Payments;
 
@@ -42,6 +44,67 @@ internal static class Endpoints
         );
         obligations.MapGet("/{id:int}", (int id, ObligationQueries queries, CancellationToken ct) =>
             queries.GetAsync(id, ct)
+        );
+
+        // The obligation's payment schedule (ADR 0014). Creating it is idempotent like every state-creating POST.
+        obligations.MapGet("/{id:int}/schedule", (int id, ScheduleQueries queries, CancellationToken ct) =>
+            queries.GetByObligationAsync(id, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/schedule",
+            async (
+                int id,
+                CreateScheduleCommand command,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                CreateScheduleHandler handler,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await handler.HandleAsync(id, command, idempotencyKey, ct), http)
+        );
+        // Optimistic concurrency (ADR 0017): both name the instalment's version in If-Match. The new versions are in
+        // the body (instalments[].version); no ETag header: the body is the whole schedule, not what was sent.
+        obligations.MapPut(
+            "/{id:int}/schedule/instalments/{instalmentId:guid}",
+            (
+                int id,
+                Guid instalmentId,
+                ChangeInstalmentCommand command,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
+                ScheduleChanges changes,
+                CancellationToken ct
+            ) => changes.ChangeInstalmentAsync(id, instalmentId, command, ifMatch, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/schedule/instalments/{instalmentId:guid}/cancel",
+            (
+                int id,
+                Guid instalmentId,
+                [FromHeader(Name = "If-Match")] string? ifMatch,
+                ScheduleChanges changes,
+                CancellationToken ct
+            ) => changes.CancelInstalmentAsync(id, instalmentId, ifMatch, ct)
+        );
+
+        // The obligation's direct-debit mandate (ADR 0015): latest one, create (idempotent), revoke.
+        obligations.MapGet("/{id:int}/mandate", (int id, MandateQueries queries, CancellationToken ct) =>
+            queries.GetByObligationAsync(id, ct)
+        );
+        obligations.MapPost(
+            "/{id:int}/mandate",
+            async (
+                int id,
+                CreateMandateCommand command,
+                [FromHeader(Name = IdempotencyKeys.HeaderName)] string? idempotencyKey,
+                MandateCommands commands,
+                HttpContext http,
+                CancellationToken ct
+            ) => ToResult(await commands.CreateAsync(id, command, idempotencyKey, ct), http)
+        );
+        // By the mandate's id: the operator revokes the mandate on their screen, never whichever one is live now.
+        obligations.MapPost(
+            "/{id:int}/mandates/{mandateId:guid}/revoke",
+            (int id, Guid mandateId, MandateCommands commands, CancellationToken ct) =>
+                commands.RevokeAsync(id, mandateId, ct)
         );
 
         var payments = api.MapGroup("/payments").WithTags("Payments");

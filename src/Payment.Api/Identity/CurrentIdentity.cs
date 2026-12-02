@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Abstractions;
 using Payment.Application.Persistence;
+using Payment.Domain.Partners;
 
 namespace Payment.Api.Identity;
 
@@ -57,7 +58,7 @@ internal sealed class PartnerIdentityFilter(PaymentsDbContext db, CurrentIdentit
         {
             operatorId = await db
                 .Operators.AsNoTracking()
-                .Where(o => o.PartnerId == partner.Id && o.Code == operatorCode)
+                .Where(o => o.PartnerId == partner.Id && o.Code == operatorCode && o.Code != Operator.SystemCode)
                 .Select(o => (int?)o.Id)
                 .SingleOrDefaultAsync(cancellationToken);
             if (operatorId is null)

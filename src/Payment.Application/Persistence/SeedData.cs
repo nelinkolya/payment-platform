@@ -25,7 +25,13 @@ internal static class SeedData
             new(1, AcmePartnerId, "alice", "Alice Walker"),
             new(2, AcmePartnerId, "bob", "Bob Martinez"),
             new(3, GlobexPartnerId, "carol", "Carol Nguyen"),
+            // Scheduled debits are made by the system, on behalf of each partner (ADR 0016).
+            new(AcmeSystemOperatorId, AcmePartnerId, Operator.SystemCode, "Scheduled collection"),
+            new(GlobexSystemOperatorId, GlobexPartnerId, Operator.SystemCode, "Scheduled collection"),
         ];
+
+    public const int AcmeSystemOperatorId = 4;
+    public const int GlobexSystemOperatorId = 5;
 
     public static Customer[] Customers =>
         [

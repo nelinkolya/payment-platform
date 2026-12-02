@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { ApiError, apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
 import { obligationKeys } from '../obligations/api'
+import { pollUnless, useLive } from '../../live/liveStore'
 
 export const paymentStatuses = ['Reserved', 'Processing', 'Unknown', 'Succeeded', 'Failed'] as const
 export type PaymentStatus = (typeof paymentStatuses)[number]
@@ -67,6 +68,10 @@ export interface Payment {
   createdAt: string
   updatedAt: string
   refund: RefundSummary | null
+  /** Set for a scheduled debit (ADR 0016): the instalment it collects. */
+  instalmentId?: string | null
+  /** Sent on the provider's faster route. */
+  faster?: boolean
 }
 
 export interface PaymentFilters {
@@ -123,7 +128,7 @@ export const SCROLL_SLICE_SIZE = 100
 /**
  * Keyset pagination as an infinite query: each slice asks for "the next 100 after this cursor", which costs the
  * same at row 500 000 as at row 0 (docs/scenarios/large-lists.md). Not polled: refetching an infinite query
- * refetches every loaded slice; live updates of long lists come with SignalR (phase 6).
+ * refetches every loaded slice; live updates of long lists come with SignalR (phase 7).
  */
 export function usePaymentScroll(filters: ScrollFilters) {
   const partner = useIdentityStore((s) => s.identity?.partner)
@@ -140,7 +145,7 @@ export function usePaymentScroll(filters: ScrollFilters) {
     getNextPageParam: (last) => last.nextCursor,
     enabled: partner !== undefined,
     // Refocusing the tab would refetch every loaded slice, one after another (50 requests after 5 000 rows).
-    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 6).
+    // Our own changes reset the list instead (resetScrolls), and live updates come with SignalR (phase 7).
     refetchOnWindowFocus: false,
   })
 }
@@ -153,11 +158,12 @@ function resetScrolls(queryClient: ReturnType<typeof useQueryClient>, partner: s
   return queryClient.resetQueries({ queryKey: paymentKeys.scrolls(partner) })
 }
 
-/** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 6). */
+/** While any payment on the page is still in flight, poll for its result (SignalR replaces this in phase 7). */
 export const IN_FLIGHT_POLL_MS = 2000
 
 export function usePayments(filters: PaymentFilters, enabled = true) {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   return useQuery({
     queryKey: paymentKeys.list(partner ?? '', filters),
     queryFn: ({ signal }) => {
@@ -177,7 +183,7 @@ export function usePayments(filters: PaymentFilters, enabled = true) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === partner ? previous : undefined,
     refetchInterval: (query) =>
-      query.state.data?.items.some(isInFlight) ? IN_FLIGHT_POLL_MS : false,
+      query.state.data?.items.some(isInFlight) ? pollUnless(live, IN_FLIGHT_POLL_MS) : false,
   })
 }
 
@@ -190,6 +196,7 @@ export const STATS_POLL_MS = 10_000
 /** Totals for the stats row; polled while anything is still in flight. */
 export function usePaymentStats() {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   return useQuery({
     queryKey: paymentKeys.stats(partner ?? ''),
     queryFn: ({ signal }) => apiRequest<PaymentStats>('/api/payments/stats', { signal }),
@@ -197,7 +204,7 @@ export function usePaymentStats() {
     refetchInterval: (query) =>
       query.state.data &&
       (query.state.data.pendingCount > 0 || query.state.data.refundsInFlight > 0)
-        ? STATS_POLL_MS
+        ? pollUnless(live, STATS_POLL_MS)
         : false,
   })
 }
@@ -211,6 +218,25 @@ export interface CreatePaymentInput {
    * docs/api-contracts/idempotency.md
    */
   idempotencyKey: string
+  /** The provider's faster route (part of the request: changing it under the same key is a 409). */
+  faster?: boolean
+}
+
+/** One send of a request: every attempt (the automatic retry too) checks the deadline before it goes out. */
+export interface PaymentAttempt extends CreatePaymentInput {
+  /** Epoch ms after which no attempt may be sent (see pendingPayment.ts). */
+  sendBefore?: number
+}
+
+/**
+ * Refused locally, before sending: the request is too old to retry safely (the server forgets a key after 24
+ * hours, so it would be a new payment). Definite: nothing was sent.
+ */
+export class RequestTooOldError extends Error {
+  constructor() {
+    super('The request is too old to retry safely')
+    this.name = 'RequestTooOldError'
+  }
 }
 
 /**
@@ -219,6 +245,7 @@ export interface CreatePaymentInput {
  * Only other 4xx answers are definite refusals.
  */
 export function isUnknownOutcome(error: unknown): boolean {
+  if (error instanceof RequestTooOldError) return false
   if (!(error instanceof ApiError)) return true
   return error.status >= 500 || error.status === 408 || error.status === 429
 }
@@ -228,18 +255,28 @@ export function useCreatePayment() {
   const partner = useIdentityStore((s) => s.identity?.partner)
 
   return useMutation({
-    mutationFn: (input: CreatePaymentInput) =>
-      apiRequest<Payment>('/api/payments', {
+    mutationFn: async (input: PaymentAttempt) => {
+      // Checked per attempt, not once per click: the automatic retry can be paused while the tab is hidden
+      // (TanStack Query waits for focus between attempts) and go out much later.
+      if (input.sendBefore !== undefined && Date.now() > input.sendBefore)
+        throw new RequestTooOldError()
+      return apiRequest<Payment>('/api/payments', {
         method: 'POST',
         // Built by hand so "300.50" reaches the server exactly as typed; JSON.stringify(Number(...)) would
         // round-trip through a binary float.
-        json: `{"obligationId":${input.obligationId},"amount":${input.amount},"currency":"USD"}`,
+        json: `{"obligationId":${input.obligationId},"amount":${input.amount},"currency":"USD"${
+          input.faster ? ',"faster":true' : ''
+        }}`,
         headers: { 'Idempotency-Key': input.idempotencyKey },
-      }),
+      })
+    },
     // Safe only because the request is idempotent: the retry carries the same key, so the server
     // replays instead of creating a second payment. Definite refusals (other 4xx) are not retried.
     retry: (failureCount, error) => isUnknownOutcome(error) && failureCount < 1,
     retryDelay: 300,
+    // Not held back until the browser is online: offline fails at once as an unknown outcome, and the next
+    // Retry checks the age again. (A retry can still wait for focus; mutationFn checks the deadline then.)
+    networkMode: 'always',
     onSuccess: async (payment) => {
       if (partner) queryClient.setQueryData(paymentKeys.detail(partner, payment.id), payment)
       if (!partner) return
@@ -319,12 +356,13 @@ export function useObligationsFollowRefunds(payments: Payment[] | undefined) {
 export function usePaymentUntilFinal(id: string, onFinal: () => void) {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   const query = useQuery({
     queryKey: paymentKeys.detail(partner ?? '', id),
     queryFn: ({ signal }) => apiRequest<Payment>(`/api/payments/${id}`, { signal }),
     enabled: partner !== undefined,
     refetchInterval: (q) =>
-      q.state.data && isFinal(q.state.data.status) ? false : IN_FLIGHT_POLL_MS,
+      q.state.data && isFinal(q.state.data.status) ? false : pollUnless(live, IN_FLIGHT_POLL_MS),
   })
 
   const final = query.data !== undefined && isFinal(query.data.status)
@@ -332,6 +370,8 @@ export function usePaymentUntilFinal(id: string, onFinal: () => void) {
     if (!final || !partner) return
     void queryClient.invalidateQueries({ queryKey: paymentKeys.lists(partner) })
     void queryClient.invalidateQueries({ queryKey: paymentKeys.stats(partner) })
+    // A final payment changes the obligation: its balance, and a success trims its schedule (ADR 0014).
+    void queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) })
     void resetScrolls(queryClient, partner)
     onFinal()
   }, [final, partner, queryClient, onFinal])

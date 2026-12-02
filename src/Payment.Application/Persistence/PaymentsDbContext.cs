@@ -1,14 +1,18 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Reconciliation;
 using Payment.Domain;
+using Payment.Domain.Calendar;
 using Payment.Domain.Customers;
 using Payment.Domain.Ledger;
+using Payment.Domain.Mandates;
 using Payment.Domain.Obligations;
 using Payment.Domain.Partners;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
+using Payment.Domain.Schedules;
 
 namespace Payment.Application.Persistence;
 
@@ -39,6 +43,16 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
 
     public DbSet<RefundReconciliationCheck> RefundReconciliationChecks => Set<RefundReconciliationCheck>();
 
+    public DbSet<BankHoliday> BankHolidays => Set<BankHoliday>();
+
+    public DbSet<PaymentSchedule> PaymentSchedules => Set<PaymentSchedule>();
+
+    public DbSet<ScheduledInstalment> ScheduledInstalments => Set<ScheduledInstalment>();
+
+    public DbSet<Mandate> Mandates => Set<Mandate>();
+
+    public DbSet<Notification> Notifications => Set<Notification>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -63,5 +77,7 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
         configurationBuilder.Properties<IdempotencyStatus>().HaveConversion<string>().HaveMaxLength(20);
         configurationBuilder.Properties<LedgerEntryType>().HaveConversion<string>().HaveMaxLength(30);
         configurationBuilder.Properties<RefundStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<InstalmentStatus>().HaveConversion<string>().HaveMaxLength(20);
+        configurationBuilder.Properties<MandateStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
 }

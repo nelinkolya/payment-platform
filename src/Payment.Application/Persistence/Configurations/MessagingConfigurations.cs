@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
+using Payment.Domain.Mandates;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -10,11 +12,20 @@ public sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outbox
 {
     public void Configure(EntityTypeBuilder<OutboxMessage> builder)
     {
-        builder.ToTable("OutboxMessages");
+        // Every message is about a payment (and maybe its refund) or about a mandate, matching its type.
+        builder.ToTable("OutboxMessages", table =>
+            table.HasCheckConstraint(
+                "CK_OutboxMessages_Subject",
+                "([Type] IN ('submit-payment', 'submit-refund') AND [PaymentId] IS NOT NULL AND [MandateId] IS NULL) OR ([Type] IN ('register-mandate', 'revoke-mandate') AND [PaymentId] IS NULL AND [MandateId] IS NOT NULL AND [RefundId] IS NULL)"
+            )
+        );
         builder.Property(m => m.Type).HasMaxLength(50).IsUnicode(false).IsRequired();
         builder.Property(m => m.LastError).HasMaxLength(OutboxMessage.MaxErrorLength);
         builder.HasOne<CustomerPayment>().WithMany().HasForeignKey(m => m.PaymentId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Refund>().WithMany().HasForeignKey(m => m.RefundId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Mandate>().WithMany().HasForeignKey(m => m.MandateId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(m => m.MandateId).HasFilter("[MandateId] IS NOT NULL");
+        builder.Ignore(m => m.SubjectId);
         builder.Property(m => m.TraceParent).HasMaxLength(100).IsUnicode(false);
 
         // The worker's query: unprocessed messages that are due. Filtered, so processed rows cost nothing.
@@ -48,5 +59,18 @@ public sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMe
         builder.Property(m => m.Outcome).HasMaxLength(100).IsRequired();
         builder.HasIndex(m => m.PaymentId);
         builder.HasIndex(m => m.ReceivedAt); // cleanup deletes by age
+    }
+}
+
+public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notification>
+{
+    public void Configure(EntityTypeBuilder<Notification> builder)
+    {
+        builder.ToTable("Notifications");
+        builder.HasKey(n => n.Id);
+        builder.Property(n => n.Kinds).HasConversion<int>();
+        // The publisher's query: unpublished rows in order. Filtered, so published rows cost nothing.
+        builder.HasIndex(n => n.Id).HasFilter("[PublishedAt] IS NULL").HasDatabaseName("IX_Notifications_Pending");
+        builder.HasIndex(n => n.PublishedAt).HasFilter("[PublishedAt] IS NOT NULL"); // cleanup by age
     }
 }

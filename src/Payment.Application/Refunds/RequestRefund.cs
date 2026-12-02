@@ -4,6 +4,7 @@ using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Payments;
 using Payment.Application.Persistence;
 using Payment.Domain;
@@ -121,6 +122,7 @@ public sealed class RequestRefundHandler(
             dueAt: settings.DispatchInline ? now + settings.InlineGrace : now
         );
         db.OutboxMessages.Add(message);
+        Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Payments, now);
         try
         {
             await db.SaveChangesAsync(cancellationToken);

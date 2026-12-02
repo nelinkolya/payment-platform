@@ -1,8 +1,10 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import { usePaymentScroll, type Payment, type ScrollFilters } from './api'
+import { ProviderTransaction } from './ProviderTransaction'
 
 export const ROW_HEIGHT = 40
 const OVERSCAN = 8
@@ -81,6 +83,7 @@ export function PaymentScrollList({ filters }: Props) {
           Amount
         </span>
         <span role="columnheader">Status</span>
+        <span role="columnheader">Provider transaction</span>
       </div>
       <div ref={viewport} className="scroll-viewport" data-testid="scroll-viewport">
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -146,12 +149,17 @@ export const PaymentRow = memo(function PaymentRow({
     >
       <span role="cell">{formatDateTime(payment.createdAt)}</span>
       <span role="cell">{payment.customerName}</span>
-      <span role="cell">{payment.obligationReference}</span>
+      <span role="cell">
+        <Link to={`/obligations/${payment.obligationId}`}>{payment.obligationReference}</Link>
+      </span>
       <span role="cell" className="num">
         {formatMoney(payment.amount)}
       </span>
       <span role="cell">
         <span className={`status status-${payment.status.toLowerCase()}`}>{payment.status}</span>
+      </span>
+      <span role="cell">
+        <ProviderTransaction id={payment.providerPaymentId} />
       </span>
     </div>
   )

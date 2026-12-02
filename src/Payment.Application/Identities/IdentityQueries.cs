@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Payment.Application.Persistence;
+using Payment.Domain.Partners;
 
 namespace Payment.Application.Identities;
 
@@ -16,7 +17,11 @@ public sealed class IdentityQueries(PaymentsDbContext db)
     public async Task<IReadOnlyList<PartnerIdentity>> ListAsync(CancellationToken cancellationToken)
     {
         var partners = await db.Partners.AsNoTracking().OrderBy(p => p.Code).ToListAsync(cancellationToken);
-        var operators = await db.Operators.AsNoTracking().OrderBy(o => o.Code).ToListAsync(cancellationToken);
+        var operators = await db
+            .Operators.AsNoTracking()
+            .Where(o => o.Code != Operator.SystemCode) // not a dashboard user
+            .OrderBy(o => o.Code)
+            .ToListAsync(cancellationToken);
 
         return partners
             .Select(p => new PartnerIdentity(

@@ -4,13 +4,15 @@ using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Persistence;
 using Payment.Domain;
 using Payment.Domain.Payments;
 
 namespace Payment.Application.Payments;
 
-public sealed record CreatePaymentCommand(int ObligationId, decimal Amount, string? Currency);
+/// <param name="Faster">The provider's faster route (phase 6c): decided without the processing delay.</param>
+public sealed record CreatePaymentCommand(int ObligationId, decimal Amount, string? Currency, bool Faster = false);
 
 /// <summary>POST /api/payments.</summary>
 /// <remarks>
@@ -67,7 +69,12 @@ public sealed class CreatePaymentHandler(
         {
             throw IdempotencyStore.KeyReused(key);
         }
-        var fingerprint = IdempotencyKeys.CreatePaymentFingerprint(command.ObligationId, amount, Money.Currency);
+        var fingerprint = IdempotencyKeys.CreatePaymentFingerprint(
+            command.ObligationId,
+            amount,
+            Money.Currency,
+            command.Faster
+        );
 
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
@@ -88,6 +95,7 @@ public sealed class CreatePaymentHandler(
                 command.ObligationId,
                 operatorId,
                 amount,
+                command.Faster,
                 key,
                 fingerprint,
                 cancellationToken
@@ -131,6 +139,7 @@ public sealed class CreatePaymentHandler(
         int obligationId,
         int operatorId,
         Money amount,
+        bool faster,
         string key,
         byte[] fingerprint,
         CancellationToken cancellationToken
@@ -140,7 +149,14 @@ public sealed class CreatePaymentHandler(
         {
             db.ChangeTracker.Clear();
             var now = time.GetUtcNow();
-            var payment = CustomerPayment.CreateReserved(identity.PartnerId, obligationId, operatorId, amount, now);
+            var payment = CustomerPayment.CreateReserved(
+                identity.PartnerId,
+                obligationId,
+                operatorId,
+                amount,
+                now,
+                faster
+            );
 
             await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             // 1. Claim the key first: an identical concurrent request blocks here until we finish.
@@ -164,6 +180,12 @@ public sealed class CreatePaymentHandler(
                     dueAt: outboxSettings.DispatchInline ? now + outboxSettings.InlineGrace : now
                 );
                 db.OutboxMessages.Add(message);
+                Notifications.Notifications.Add(
+                    db,
+                    identity.PartnerId,
+                    ChangeKinds.Payments | ChangeKinds.Obligations,
+                    now
+                );
                 await db.SaveChangesAsync(cancellationToken);
                 // Not the request token: a commit cancelled mid-way can still succeed on the server, and then
                 // the provider would never be called while the key keeps answering 202.

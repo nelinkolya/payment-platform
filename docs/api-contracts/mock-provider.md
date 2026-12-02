@@ -2,7 +2,7 @@
 
 Окремий сервіс (`src/MockPaymentProvider`, порт 5090, база `ProviderDb`), що імітує зовнішнього платіжного провайдера. Payment API звертається до нього лише через HTTP, а результат отримує webhook-ом.
 
-Стан на фазу 4e: платежі та повні refund-и (ADR 0009).
+Стан на фазу 6b: платежі, повні refund-и (ADR 0009) і direct-debit mandates (ADR 0015).
 
 ## `POST /payments`
 
@@ -20,6 +20,8 @@ Content-Type: application/json
 | `merchantReference` | Обов'язкове, до 100 символів. Payment API передає свій `payment.id`. |
 | `amount` | `> 0`, не більше двох знаків після коми. |
 | `currency` | Лише `USD`. |
+| `mandateId` | Необов'язковий (фаза 6c): списання за mandate-ом. Mandate немає або відкликано → **400** `mandate_not_found` / `mandate_revoked`, нічого не списано. |
+| `route` | Необов'язковий: `standard` (за замовчуванням) або `faster` — рішення без `processingDelayMs`. |
 
 Відповіді:
 
@@ -74,6 +76,29 @@ Content-Type: application/json
 ## `GET /refunds?merchantReference=…`
 
 Список refund-ів за id refund-у мерчанта, найстаріші першими (reconciliation refund-ів). `status`: `pending` → `succeeded`.
+
+## `POST /mandates`, `POST /mandates/{id}/revoke`, `GET /mandates/{id}`, `GET /mandates?merchantReference=…`
+
+Direct-debit mandate (фаза 6b, [ADR 0015](../adr/0015-mandates.md)). Реєстрація синхронна: відповідь остаточна, webhook-а немає.
+
+```http
+POST /mandates
+Idempotency-Key: 01a2310e-6c1f-7b0a-9d4e-2b4f8c1e5a77
+Content-Type: application/json
+
+{ "merchantReference": "01a2310e-6c1f-7b0a-9d4e-2b4f8c1e5a77", "accountLast4": "6789" }
+```
+
+| Відповідь | Коли |
+|---|---|
+| **201** + `Location: /mandates/{id}`, тіло `{ id, merchantReference, accountLast4, status: "active", createdAt, revokedAt }` | Зареєстровано. Повтор із тим самим ключем і вмістом — 201 з тим самим mandate і `Idempotent-Replayed: true` |
+| **400** `account_rejected` | Рахунок, що закінчується на `0013`, банк відхиляє (детерміноване правило, як `.13` для платежів) |
+| **400** validation | `merchantReference` відсутній або довший за 100 символів; `accountLast4` — не 4 цифри |
+| **409** | Ключ уже використано з іншим вмістом |
+
+- `POST /mandates/{id}/revoke` без тіла: **200** з mandate у стані `revoked`, також повторно; **404** — mandate немає.
+- Ті самі симуляції збоїв, що й для `POST /payments` (`failNextRequests`, `timeoutNextRequests` тощо).
+- Payment API надсилає `Idempotency-Key = merchantReference = mandate.id`.
 
 ## Симуляції збоїв: `GET` / `PUT /simulation/settings`, `POST /simulation/reset`
 

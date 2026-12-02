@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import {
@@ -8,11 +9,13 @@ import {
   useObligationsFollowRefunds,
   usePaymentUntilFinal,
   usePayments,
-  type CreatePaymentInput,
   type Payment,
   type PaymentStatus,
 } from './api'
 import { CreatePaymentDialog } from './CreatePaymentDialog'
+import { usePendingPayment } from './pendingPayment'
+import { PendingPaymentNotice } from './PendingPaymentNotice'
+import { ProviderTransaction } from './ProviderTransaction'
 import { RefundDialog } from './RefundDialog'
 import { SearchBox } from './SearchBox'
 import { StatsRow } from './StatsRow'
@@ -30,8 +33,9 @@ export function PaymentsPage() {
   const [creating, setCreating] = useState(false)
   // Payments created here that are not final yet; each is followed until it settles.
   const [tracked, setTracked] = useState<string[]>([])
-  // A payment request whose outcome is unknown outlives the dialog, with its idempotency key.
-  const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
+  // A payment request whose outcome is unknown outlives the dialog and the page, with its idempotency key.
+  const pending = usePendingPayment()
+  const unresolved = pending.unresolved
   const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
   // The payment whose refund dialog is open (local UI state: only its id; the payment itself stays in the
   // query cache), and refund keys with an unknown outcome, per payment: reopening the dialog for that payment
@@ -85,19 +89,16 @@ export function PaymentsPage() {
             Scroll
           </button>
         </div>
-        <button type="button" className="primary" onClick={() => setCreating(true)}>
-          {unresolved ? 'Resume payment' : 'New payment'}
-        </button>
+        {!pending.expired && (
+          <button type="button" className="primary" onClick={() => setCreating(true)}>
+            {unresolved ? 'Resume payment' : 'New payment'}
+          </button>
+        )}
       </div>
 
       <StatsRow />
 
-      {unresolved && !creating && (
-        <p role="status" className="warning">
-          A payment of {formatMoney(Number(unresolved.amount))} has no known outcome yet. Use
-          “Resume payment” to retry it safely.
-        </p>
-      )}
+      {!creating && <PendingPaymentNotice pending={pending} />}
 
       {view === 'scroll' ? (
         <PaymentScrollList filters={{ status: filters.status, search: filters.search }} />
@@ -121,6 +122,7 @@ export function PaymentsPage() {
               <th>Obligation</th>
               <th className="num">Amount</th>
               <th>Status</th>
+              <th>Provider transaction</th>
               <th>Operator</th>
               <th>Refund</th>
             </tr>
@@ -130,7 +132,9 @@ export function PaymentsPage() {
               <tr key={p.id} data-payment-id={p.id}>
                 <td>{formatDateTime(p.createdAt)}</td>
                 <td>{p.customerName}</td>
-                <td>{p.obligationReference}</td>
+                <td>
+                  <Link to={`/obligations/${p.obligationId}`}>{p.obligationReference}</Link>
+                </td>
                 <td className="num">{formatMoney(p.amount)}</td>
                 <td>
                   <span
@@ -139,6 +143,9 @@ export function PaymentsPage() {
                   >
                     {p.status}
                   </span>
+                </td>
+                <td>
+                  <ProviderTransaction id={p.providerPaymentId} />
                 </td>
                 <td>{p.createdBy}</td>
                 <td>
@@ -191,7 +198,7 @@ export function PaymentsPage() {
       {creating && (
         <CreatePaymentDialog
           resume={unresolved}
-          onUnresolvedChange={setUnresolved}
+          tracker={pending}
           onClose={() => setCreating(false)}
           onCreated={(payment) => {
             if (!isFinal(payment.status)) setTracked((ids) => [...ids, payment.id])

@@ -21,6 +21,8 @@ public static class IdempotencyKeys
     public const string ReplayedHeaderName = "Idempotent-Replayed";
     public const string CreatePaymentOperation = "create-payment";
     public const string RefundPaymentOperation = "refund-payment";
+    public const string CreateScheduleOperation = "create-schedule";
+    public const string CreateMandateOperation = "create-mandate";
 
     /// <summary>Returns the key, or throws a 400 with the contract's error code.</summary>
     public static string Validate(string? key)
@@ -48,16 +50,42 @@ public static class IdempotencyKeys
     /// SHA-256 of the canonical create-payment request. The amount is normalized to two decimals, so
     /// 300, 300.0 and 300.00 are the same request.
     /// </summary>
-    public static byte[] CreatePaymentFingerprint(int obligationId, Money amount, string currency) =>
+    public static byte[] CreatePaymentFingerprint(
+        int obligationId,
+        Money amount,
+        string currency,
+        bool faster = false
+    ) =>
         SHA256.HashData(
             Encoding.UTF8.GetBytes(
-                string.Create(CultureInfo.InvariantCulture, $"{obligationId}|{amount.Amount:0.00}|{currency}")
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    // "|faster" only when set, so the fingerprint of an ordinary payment is what it always was.
+                    $"{obligationId}|{amount.Amount:0.00}|{currency}{(faster ? "|faster" : "")}"
+                )
             )
         );
 
     /// <summary>SHA-256 of the refund request: its only content is the payment id.</summary>
     public static byte[] RefundPaymentFingerprint(Guid paymentId) =>
         SHA256.HashData(Encoding.UTF8.GetBytes(paymentId.ToString("D", CultureInfo.InvariantCulture)));
+
+    /// <summary>SHA-256 of the create-schedule request: obligation, number of instalments, first date.</summary>
+    public static byte[] CreateScheduleFingerprint(int obligationId, int instalmentCount, DateOnly firstDueDate) =>
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{obligationId}|{instalmentCount}|{firstDueDate:yyyy-MM-dd}"
+                )
+            )
+        );
+
+    /// <summary>SHA-256 of the create-mandate request: obligation and account digits.</summary>
+    public static byte[] CreateMandateFingerprint(int obligationId, string accountLast4) =>
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{obligationId}|{accountLast4}"))
+        );
 
     private static bool IsAllowed(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':';
 }

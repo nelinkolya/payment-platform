@@ -12,7 +12,12 @@ test.afterEach(async ({ request }) => {
 
 test('a payment survives two provider 503s thanks to retries', async ({ page }) => {
   await page.goto('/simulation')
-  await page.getByRole('button', { name: 'Reset' }).click()
+  // Wait for the reset to come back: its answer resets the form, and would wipe values typed before it.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/simulation/reset') && r.ok()),
+    page.getByRole('button', { name: 'Reset' }).click(),
+  ])
+  await expect(page.getByLabel('Fail next requests')).toHaveValue('0')
   const failNext = page.getByLabel('Fail next requests')
   await failNext.fill('2')
   await page.getByLabel('Failure status').selectOption('503')

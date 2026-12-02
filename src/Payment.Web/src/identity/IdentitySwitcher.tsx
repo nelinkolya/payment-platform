@@ -4,7 +4,7 @@ import { useIdentities } from './useIdentities'
 
 /**
  * Chooses the partner/operator the dashboard acts as. Two browser windows with different
- * operators are the basis of the phase 6 conflict scenarios.
+ * operators are the basis of the phase 7 conflict scenarios.
  */
 export function IdentitySwitcher() {
   const { data: partners } = useIdentities()

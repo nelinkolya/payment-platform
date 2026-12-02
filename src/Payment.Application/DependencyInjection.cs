@@ -2,11 +2,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Idempotency;
 using Payment.Application.Identities;
+using Payment.Application.Mandates;
 using Payment.Application.Messaging;
+using Payment.Application.Notifications;
 using Payment.Application.Obligations;
 using Payment.Application.Payments;
 using Payment.Application.Reconciliation;
 using Payment.Application.Refunds;
+using Payment.Application.Schedules;
 
 namespace Payment.Application;
 
@@ -33,6 +36,16 @@ public static class DependencyInjection
         services.AddScoped<PaymentQueries>();
         services.AddScoped<ObligationQueries>();
         services.AddScoped<IdentityQueries>();
+        services.AddScoped<ScheduleQueries>();
+        services.AddScoped<CreateScheduleHandler>();
+        services.AddScoped<ScheduleChanges>();
+        services.AddScoped<InstalmentDueNow>(); // development tooling only (the dev API)
+        services.Configure<CollectionOptions>(configuration.GetSection(CollectionOptions.SectionName));
+        services.AddScoped<ScheduledDebits>();
+        services.AddScoped<MandateQueries>();
+        services.AddScoped<MandateCommands>();
+        services.Configure<NotificationOptions>(configuration.GetSection(NotificationOptions.SectionName));
+        services.AddScoped<NotificationStore>();
         return services;
     }
 }

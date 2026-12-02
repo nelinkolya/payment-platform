@@ -16,7 +16,7 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201162446_ProviderTraceContext";
+    public override string LastMigrationId => "20261201211240_DebitsAndFasterRoute";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -26,6 +26,50 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.Entity("MockPaymentProvider.Mandates.ProviderMandate", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("AccountLast4")
+                    .IsRequired()
+                    .HasMaxLength(4)
+                    .IsUnicode(false)
+                    .HasColumnType("char(4)")
+                    .IsFixedLength();
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("IdempotencyKey")
+                    .HasMaxLength(100)
+                    .IsUnicode(false)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<string>("MerchantReference")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<DateTimeOffset?>("RevokedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("nvarchar(20)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("IdempotencyKey")
+                    .IsUnique()
+                    .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                b.HasIndex("MerchantReference");
+
+                b.ToTable("Mandates");
+            });
 
         modelBuilder.Entity("MockPaymentProvider.Payments.ProviderPayment", b =>
             {
@@ -53,10 +97,16 @@ partial class ProviderDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(100)
                     .HasColumnType("nvarchar(100)");
 
+                b.Property<bool>("Faster")
+                    .HasColumnType("bit");
+
                 b.Property<string>("IdempotencyKey")
                     .HasMaxLength(100)
                     .IsUnicode(false)
                     .HasColumnType("varchar(100)");
+
+                b.Property<Guid?>("MandateId")
+                    .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("MerchantReference")
                     .IsRequired()
