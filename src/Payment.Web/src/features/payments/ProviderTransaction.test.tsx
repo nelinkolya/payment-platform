@@ -1,42 +1,60 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProviderTransaction } from './ProviderTransaction'
 
 const ID = '3f2a6b1c-8d4e-4f5a-9b6c-7d8e9f0a9c1d'
+const copyButton = () => screen.getByRole('button', { name: 'Copy provider transaction number' })
 
 describe('ProviderTransaction', () => {
-  it('shows a short number with the full one in the tooltip', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+  afterEach(() => vi.useRealTimers())
+
+  const setup = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime }) // also stubs the clipboard
+
+  it('has the whole number in the page (selecting it by hand copies all of it), shortened only visually', () => {
     render(<ProviderTransaction id={ID} />)
 
-    expect(screen.getByText('…7d8e9f0a9c1d')).toHaveAttribute('title', ID)
+    const number = screen.getByText(ID)
+    expect(number.closest('code')).toHaveAttribute('title', ID)
+    expect(copyButton()).toHaveAccessibleDescription(ID)
   })
 
-  it('copies the full number, confirms, then offers copying again', async () => {
-    const user = userEvent.setup() // installs a clipboard stub
+  it('copies the whole number, says so on the button and to screen readers, then offers copying again', async () => {
+    const user = setup()
     render(<ProviderTransaction id={ID} />)
 
-    await user.click(screen.getByRole('button', { name: `Copy provider transaction number ${ID}` }))
+    await user.click(copyButton())
 
     expect(await navigator.clipboard.readText()).toBe(ID)
-    expect(screen.getByRole('button', { name: /Copy provider/ })).toHaveTextContent('Copied')
-    await waitFor(
-      () =>
-        expect(screen.getByRole('button', { name: /Copy provider/ })).toHaveTextContent(/^Copy$/),
-      {
-        timeout: 3000,
-      },
-    )
+    expect(copyButton()).toHaveTextContent('Copied')
+    expect(screen.getByRole('status')).toHaveTextContent('Copied')
+    act(() => vi.advanceTimersByTime(1500))
+    expect(copyButton()).toHaveTextContent(/^Copy$/)
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
+  it('a second click restarts the confirmation', async () => {
+    const user = setup()
+    render(<ProviderTransaction id={ID} />)
+    await user.click(copyButton())
+    act(() => vi.advanceTimersByTime(1000))
+
+    await user.click(copyButton())
+    act(() => vi.advanceTimersByTime(1000))
+
+    expect(copyButton()).toHaveTextContent('Copied') // 2 s after the first click, 1 s after the second
   })
 
   it('says so when the clipboard refuses', async () => {
-    const user = userEvent.setup()
+    const user = setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
     render(<ProviderTransaction id={ID} />)
 
-    await user.click(screen.getByRole('button', { name: /Copy provider/ }))
+    await user.click(copyButton())
 
-    expect(await screen.findByText('Copy failed')).toBeInTheDocument()
+    expect(copyButton()).toHaveTextContent('Copy failed')
+    expect(screen.getByRole('status')).toHaveTextContent('Copy failed')
   })
 
   it('shows a dash, and nothing to copy, before the provider has a number', () => {

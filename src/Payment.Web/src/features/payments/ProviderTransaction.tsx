@@ -1,20 +1,36 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+
+type CopyStatus = 'idle' | 'copied' | 'failed'
+
+const STATUS_TEXT: Record<CopyStatus, string> = {
+  idle: '',
+  copied: 'Copied',
+  failed: 'Copy failed',
+}
 
 /**
  * The provider's transaction number: what a customer sees on a bank statement and quotes to support, and what
- * the payments search finds exactly. Shortened on screen to its last 12 characters (full number in the tooltip
- * and selectable as one word), with a button that copies the full number.
+ * the payments search finds exactly (the whole number only).
  *
- * No number yet ("—"): the provider has not registered the payment (still being submitted, refused before it
- * got one, or an unknown outcome still being reconciled).
+ * - The whole number is in the page, shortened only visually from the left (the provider's ids are UUID v7,
+ *   whose beginning is a timestamp alike for nearby payments; the end tells rows apart). So selecting it by hand,
+ *   when the clipboard is refused, copies the whole number too; the tooltip shows it as well.
+ * - Copy writes the whole number to the clipboard. The result is shown on the button and announced through a
+ *   live region; the button's name stays the same.
+ * - No number yet ("—"): the provider has not registered the payment (still being submitted, refused before it
+ *   got one, or an unknown outcome still being reconciled).
  */
 export function ProviderTransaction({ id }: { id: string | null }) {
-  const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
+  // Every click is its own attempt (n): its result restarts the timer, and a result of an older click that
+  // arrives later is ignored.
+  const [copy, setCopy] = useState<{ status: CopyStatus; n: number }>({ status: 'idle', n: 0 })
+  const latest = useRef(0)
+  const numberId = useId()
 
-  // The confirmation goes back to "Copy" after a moment; cleared on unmount.
+  // The result goes back to "Copy" after a moment; cleared on unmount and on a newer click.
   useEffect(() => {
-    if (copy === 'idle') return
-    const timer = setTimeout(() => setCopy('idle'), 1500)
+    if (copy.status === 'idle') return
+    const timer = setTimeout(() => setCopy((c) => ({ ...c, status: 'idle' })), 1500)
     return () => clearTimeout(timer)
   }, [copy])
 
@@ -25,31 +41,37 @@ export function ProviderTransaction({ id }: { id: string | null }) {
       </span>
     )
 
-  // The end of the number: the provider's ids are UUID v7, whose first characters encode the creation time
-  // (alike for payments made close together); the last 12 are random, so they tell rows apart.
-  const short = id.length > 13 ? `…${id.slice(-12)}` : id
-
-  async function copyId() {
+  async function copyId(number: string) {
+    const n = ++latest.current
+    let status: CopyStatus
     try {
-      await navigator.clipboard.writeText(id!)
-      setCopy('copied')
+      await navigator.clipboard.writeText(number)
+      status = 'copied'
     } catch {
       // No clipboard access (permission denied, insecure context): the number stays selectable by hand.
-      setCopy('failed')
+      status = 'failed'
     }
+    if (n === latest.current) setCopy({ status, n })
   }
 
   return (
     <span className="transaction">
-      <code title={id}>{short}</code>
+      <code id={numberId} title={id}>
+        {/* The box is right-to-left only to cut from the left; the number itself stays left-to-right. */}
+        <span dir="ltr">{id}</span>
+      </code>
       <button
         type="button"
         className="copy"
-        aria-label={`Copy provider transaction number ${id}`}
-        onClick={() => void copyId()}
+        aria-label="Copy provider transaction number"
+        aria-describedby={numberId}
+        onClick={() => void copyId(id)}
       >
-        {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy'}
+        {copy.status === 'idle' ? 'Copy' : STATUS_TEXT[copy.status]}
       </button>
+      <span role="status" className="visually-hidden">
+        {STATUS_TEXT[copy.status]}
+      </span>
     </span>
   )
 }
