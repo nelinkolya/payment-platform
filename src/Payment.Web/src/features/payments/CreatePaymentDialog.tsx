@@ -4,7 +4,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { z } from 'zod'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
-import { useActiveObligations } from '../obligations/api'
+import { useActiveObligations, type Obligation } from '../obligations/api'
 import { isUnknownOutcome, useCreatePayment, type CreatePaymentInput, type Payment } from './api'
 
 // Amount stays a string from input to request body: no float ever touches it. It is spliced into the
@@ -30,8 +30,11 @@ interface Props {
   resume?: CreatePaymentInput | null
   /** Reports the request whose outcome is unknown (or null once it is resolved), so it survives closing. */
   onUnresolvedChange?: (input: CreatePaymentInput | null) => void
-  /** Opened from an obligation's page: the payment is for that obligation only, no choice offered. */
-  obligationId?: number
+  /**
+   * Opened from an obligation's page: the payment is for that obligation only, no choice offered. The page
+   * passes its own (live) copy, so the dialog never disagrees with the page about the balance or status.
+   */
+  obligation?: Obligation
 }
 
 /**
@@ -50,10 +53,11 @@ export function CreatePaymentDialog({
   onCreated,
   resume,
   onUnresolvedChange,
-  obligationId,
+  obligation,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
-  const obligations = useActiveObligations()
+  // The list of choices is needed only when the dialog offers a choice.
+  const obligations = useActiveObligations(obligation === undefined)
   const createPayment = useCreatePayment()
   // Lazy initial state: generated once per intent, stable across re-renders and retries.
   const [idempotencyKey] = useState(() => resume?.idempotencyKey ?? crypto.randomUUID())
@@ -81,7 +85,7 @@ export function CreatePaymentDialog({
           faster: resume.faster ?? false,
         }
       : {
-          obligationId: obligationId === undefined ? '' : String(obligationId),
+          obligationId: obligation === undefined ? '' : String(obligation.id),
           amount: '',
           faster: false,
         },
@@ -93,7 +97,10 @@ export function CreatePaymentDialog({
   }, [])
 
   const selectedId = useWatch({ control, name: 'obligationId' })
-  const selected = obligations.data?.items.find((o) => String(o.id) === selectedId)
+  const selected = obligation ?? obligations.data?.items.find((o) => String(o.id) === selectedId)
+  // Fixed to an obligation that has since been paid off (the page's copy is live): nothing new can be sent.
+  // Retrying an earlier request stays possible: it only learns that request's outcome.
+  const closedForNew = obligation !== undefined && obligation.status !== 'Active'
 
   async function send(input: CreatePaymentInput) {
     try {
@@ -171,13 +178,12 @@ export function CreatePaymentDialog({
         <h3 id="create-payment-title">New payment</h3>
 
         <fieldset className="plain" disabled={unknownOutcome !== null}>
-          {obligationId !== undefined ? (
-            <p className="hint">
-              {selected
-                ? `${selected.reference} · ${selected.customerName}`
-                : obligations.isPending
-                  ? 'Loading…'
-                  : 'This obligation is not active: it takes no payments.'}
+          {obligation !== undefined ? (
+            <p>
+              {obligation.reference} · {obligation.customerName}
+              {closedForNew && (
+                <span className="field-error"> · paid off: it takes no new payments</span>
+              )}
             </p>
           ) : (
             <label>
@@ -240,7 +246,7 @@ export function CreatePaymentDialog({
               {busy ? 'Retrying…' : 'Retry'}
             </button>
           ) : (
-            <button type="submit" className="primary" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy || closedForNew}>
               {busy ? 'Creating…' : 'Create payment'}
             </button>
           )}

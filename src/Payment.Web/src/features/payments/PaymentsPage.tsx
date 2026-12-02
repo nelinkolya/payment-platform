@@ -8,11 +8,11 @@ import {
   useObligationsFollowRefunds,
   usePaymentUntilFinal,
   usePayments,
-  type CreatePaymentInput,
   type Payment,
   type PaymentStatus,
 } from './api'
 import { CreatePaymentDialog } from './CreatePaymentDialog'
+import { usePendingPayment } from './pendingPayment'
 import { RefundDialog } from './RefundDialog'
 import { SearchBox } from './SearchBox'
 import { StatsRow } from './StatsRow'
@@ -30,8 +30,8 @@ export function PaymentsPage() {
   const [creating, setCreating] = useState(false)
   // Payments created here that are not final yet; each is followed until it settles.
   const [tracked, setTracked] = useState<string[]>([])
-  // A payment request whose outcome is unknown outlives the dialog, with its idempotency key.
-  const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
+  // A payment request whose outcome is unknown outlives the dialog and the page, with its idempotency key.
+  const [unresolved, setUnresolved] = usePendingPayment()
   const untrack = useCallback((id: string) => setTracked((ids) => ids.filter((x) => x !== id)), [])
   // The payment whose refund dialog is open (local UI state: only its id; the payment itself stays in the
   // query cache), and refund keys with an unknown outcome, per payment: reopening the dialog for that payment

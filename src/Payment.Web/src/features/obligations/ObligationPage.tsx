@@ -3,8 +3,8 @@ import { Link, useParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatMoney } from '../../format'
 import { MandateSection } from '../mandates/MandateSection'
-import type { CreatePaymentInput } from '../payments/api'
 import { CreatePaymentDialog } from '../payments/CreatePaymentDialog'
+import { usePendingPayment } from '../payments/pendingPayment'
 import { ScheduleSection } from '../schedules/ScheduleSection'
 import { useObligation } from './api'
 
@@ -13,10 +13,10 @@ export function ObligationPage() {
   // Only a plain positive integer is an id: Number() would also accept '1e3', ' 1 ' or '-1'.
   const id = /^[1-9]\d*$/.test(param) ? Number(param) : Number.NaN
   const obligation = useObligation(id)
-  // Dialog visibility is local UI state; a payment request with an unknown outcome outlives the dialog with
-  // its idempotency key, so reopening resumes it instead of starting a second payment.
+  // Dialog visibility is local UI state. A payment request with an unknown outcome outlives the dialog and
+  // the page (shared with the payments page), so "Resume payment" replaces "New payment" until it is resolved.
   const [creating, setCreating] = useState(false)
-  const [unresolved, setUnresolved] = useState<CreatePaymentInput | null>(null)
+  const [unresolved, setUnresolved] = usePendingPayment()
 
   // Not a number (e.g. /obligations/abc): the query never runs, so "loading" would show forever.
   if (!Number.isInteger(id))
@@ -37,6 +37,7 @@ export function ObligationPage() {
     )
 
   const o = obligation.data
+  const unresolvedHere = unresolved?.obligationId === o.id
   return (
     <section>
       <div className="toolbar">
@@ -44,12 +45,20 @@ export function ObligationPage() {
           {o.reference} · {o.customerName}
         </h2>
         <Link to="/obligations">All obligations</Link>
-        {o.status === 'Active' && (
+        {/* Resume stays offered even if the obligation got paid off meanwhile: it learns the outcome. */}
+        {(unresolved || o.status === 'Active') && (
           <button type="button" className="primary" onClick={() => setCreating(true)}>
             {unresolved ? 'Resume payment' : 'New payment'}
           </button>
         )}
       </div>
+      {unresolved && !creating && (
+        <p role="status" className="warning">
+          A payment of {formatMoney(Number(unresolved.amount))}
+          {unresolvedHere ? '' : ' for another obligation'} has no known outcome yet. Use “Resume
+          payment” to retry it safely.
+        </p>
+      )}
       <p className="hint">
         {o.status === 'PaidOff' ? 'Paid off' : 'Active'} · principal{' '}
         {formatMoney(o.principalAmount)}, outstanding {formatMoney(o.outstandingAmount)}, reserved{' '}
@@ -61,7 +70,8 @@ export function ObligationPage() {
       <ScheduleSection obligationId={o.id} />
       {creating && (
         <CreatePaymentDialog
-          obligationId={o.id}
+          // A request left unresolved for another obligation resumes as it was, with that obligation shown.
+          obligation={unresolved && !unresolvedHere ? undefined : o}
           resume={unresolved}
           onUnresolvedChange={setUnresolved}
           onClose={() => setCreating(false)}

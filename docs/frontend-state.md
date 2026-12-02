@@ -32,7 +32,7 @@
 | Діалог відкрито / закрито | `useState` у `PaymentsPage` або `ObligationPage` | `PaymentsPage.tsx`, `ObligationPage.tsx` | Локальний UI-стан, нікому більше не потрібен. Зі сторінки зобов'язання діалог відкривається з `obligationId`: вибору зобов'язання немає |
 | Поля форми, помилки валідації | React Hook Form | `CreatePaymentDialog.tsx` | Неконтрольовані інпути без перерендеру на кожен символ; серверні помилки (ProblemDetails) мапляться назад на поля |
 | `Idempotency-Key` платежу | `useState(() => crypto.randomUUID())` у `CreatePaymentDialog` | `CreatePaymentDialog.tsx` | Один ключ на намір, стабільний між повторами |
-| Запит із невідомим результатом (мережа, 5xx, 408, 429) разом із ключем | `useState` у сторінці, що відкрила діалог (`PaymentsPage` або `ObligationPage`) | `PaymentsPage.tsx`, `ObligationPage.tsx` | Має пережити закриття діалогу: «Resume payment» відкриває заморожену форму з тим самим ключем |
+| Запит із невідомим результатом (мережа, 5xx, 408, 429) разом із ключем | Zustand-стор у `sessionStorage`, один на партнера, спільний для `PaymentsPage` і `ObligationPage` | `features/payments/pendingPayment.ts` | Має пережити закриття діалогу, перехід між сторінками і reload вкладки: інакше той самий намір можна відправити вдруге з новим ключем. «Resume payment» відкриває заморожену форму з тим самим ключем |
 | Стан мутації (відправляється / помилка) | TanStack Query `useMutation` | `useCreatePayment` | Життєвий цикл запиту — це server state |
 | Платежі, які відстежуються до фіналу | `useState` у `PaymentsPage` + detail-запити | `usePaymentUntilFinal` | Локальний список id; самі статуси беруться з кешу detail-запитів |
 

@@ -1,6 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest, type Paged } from '../../api/client'
 import { useIdentityStore } from '../../identity/identityStore'
+import { pollUnless, useLive } from '../../live/liveStore'
+
+/** While payments on an obligation are in flight and live updates are down, its page asks again this often. */
+const RESERVED_POLL_MS = 2000
 
 export interface Obligation {
   id: number
@@ -50,12 +54,16 @@ export function useObligations() {
 
 export function useObligation(id: number) {
   const partner = useIdentityStore((s) => s.identity?.partner)
+  const live = useLive()
   return useQuery({
     queryKey: obligationKeys.detail(partner ?? '', id),
     queryFn: ({ signal }) => apiRequest<Obligation>(`/api/obligations/${id}`, { signal }),
     enabled: partner !== undefined && Number.isInteger(id),
     // Payments settle in the background (webhooks): opening the page always asks the server again,
-    // showing the cached version meanwhile. Live updates come with SignalR (phase 7).
+    // showing the cached version meanwhile. Live updates (ADR 0018) refresh it on settlement; without them,
+    // something reserved means a payment is in flight, so the page polls until it settles.
     staleTime: 0,
+    refetchInterval: (query) =>
+      (query.state.data?.reservedAmount ?? 0) > 0 ? pollUnless(live, RESERVED_POLL_MS) : false,
   })
 }
