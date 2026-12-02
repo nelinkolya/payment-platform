@@ -14,6 +14,7 @@ import {
 import { CreatePaymentDialog } from './CreatePaymentDialog'
 import { usePendingPayment } from './pendingPayment'
 import { PendingPaymentNotice } from './PendingPaymentNotice'
+import { ProviderTransaction } from './ProviderTransaction'
 import { RefundDialog } from './RefundDialog'
 import { SearchBox } from './SearchBox'
 import { StatsRow } from './StatsRow'
@@ -120,6 +121,7 @@ export function PaymentsPage() {
               <th>Obligation</th>
               <th className="num">Amount</th>
               <th>Status</th>
+              <th>Provider transaction</th>
               <th>Operator</th>
               <th>Refund</th>
             </tr>
@@ -138,6 +140,9 @@ export function PaymentsPage() {
                   >
                     {p.status}
                   </span>
+                </td>
+                <td>
+                  <ProviderTransaction id={p.providerPaymentId} />
                 </td>
                 <td>{p.createdBy}</td>
                 <td>
