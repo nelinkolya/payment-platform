@@ -51,6 +51,10 @@ describe('PaymentsPage', () => {
     expect(
       within(row).getByRole('button', { name: 'Copy provider transaction number' }),
     ).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: 'LN-1001' })).toHaveAttribute(
+      'href',
+      '/obligations/1',
+    )
     const pending = screen.getByText('Maria Lopez').closest('tr')!
     expect(within(pending).getByText('—')).toBeInTheDocument()
   })
