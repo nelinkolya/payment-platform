@@ -43,7 +43,7 @@ export function SearchBox({ applied, onSearch }: Props) {
       <input
         type="search"
         aria-label="Search payments"
-        placeholder="Customer or transaction number"
+        placeholder="Customer, obligation or transaction number"
         maxLength={MAX_SEARCH_LENGTH}
         value={text}
         onChange={(e) => setText(e.target.value)}

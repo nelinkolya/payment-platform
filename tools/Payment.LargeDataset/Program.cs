@@ -124,6 +124,16 @@ internal static class Scenarios
         var providerId = reader.GetString(1);
         await reader.CloseAsync();
 
+        // The obligation with the most payments, for the obligation-reference search.
+        await using var busiest = new SqlCommand(
+            """
+            SELECT TOP 1 o.Reference FROM dbo.Payments p JOIN dbo.Obligations o ON o.Id = p.ObligationId
+            WHERE p.PartnerId = 1 GROUP BY o.Reference ORDER BY COUNT(*) DESC, o.Reference
+            """,
+            connection
+        );
+        var reference = (string)(await busiest.ExecuteScalarAsync(ct))!;
+
         // Keyset cursors at the same depths as the OFFSET pages: the (CreatedAt, Id) of the row just before.
         async Task<string> CursorAtAsync(int offset, string? status)
         {
@@ -170,6 +180,12 @@ internal static class Scenarios
             List("Search name \"zzz\" (no match)", new(null, 1, 20, "zzz")),
             List("Search our payment id", new(null, 1, 20, paymentId)),
             List("Search provider payment id", new(null, 1, 20, providerId)),
+            List("Search obligation reference (busiest obligation), page 1", new(null, 1, 20, reference)),
+            List(
+                "Search obligation reference, status Failed",
+                new(Payment.Domain.Payments.PaymentStatus.Failed, 1, 20, reference)
+            ),
+            Scroll("Keyset: search obligation reference, first slice", new(null, reference, null, 20)),
             Scroll("Keyset: first slice, all", new(null, null, null, 20)),
             Scroll("Keyset: after row 20 000, all", new(null, null, cursor20k, 20)),
             Scroll("Keyset: after row 500 000, all", new(null, null, cursor500k, 20)),

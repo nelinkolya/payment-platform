@@ -487,6 +487,17 @@ describe('Obligation page: edge cases', () => {
   })
 })
 
+describe('Obligation page: its payments', () => {
+  it('links to the payments list searched by this obligation’s reference', async () => {
+    renderPage(null)
+
+    expect(await screen.findByRole('link', { name: 'This obligation’s payments' })).toHaveAttribute(
+      'href',
+      '/payments?q=LN-1001',
+    )
+  })
+})
+
 describe('Obligation page: new payment', () => {
   it('creates a payment for this obligation without asking which one', async () => {
     let body = ''

@@ -55,6 +55,10 @@ function ObligationDetails({ param }: { param: string }) {
         <h2>
           {o.reference} · {o.customerName}
         </h2>
+        {/* The payments search matches an obligation reference exactly: this obligation's payments. */}
+        <Link to={`/payments?q=${encodeURIComponent(o.reference)}`}>
+          This obligation’s payments
+        </Link>
         <Link to="/obligations">All obligations</Link>
         {/* Resume stays offered even if the obligation got paid off meanwhile: it learns the outcome.
             A request for another obligation is resumed on its own page (see PendingPaymentNotice). */}

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Payment.Application.Abstractions;
 using Payment.Application.Common;
 using Payment.Application.Persistence;
+using Payment.Application.Persistence.Configurations;
 using Payment.Domain.Payments;
 using Payment.Domain.Refunds;
 
@@ -31,7 +32,8 @@ public sealed record PaymentDetails(
 public sealed record RefundSummary(Guid Id, RefundStatus Status, string? FailureReason);
 
 /// <param name="Search">
-/// A customer name fragment, or a transaction number: our payment id or the provider's payment id.
+/// A transaction number (our payment id or the provider's payment id), a whole obligation reference, or a
+/// customer name fragment.
 /// </param>
 public sealed record ListPaymentsQuery(PaymentStatus? Status, int? Page, int? PageSize, string? Search = null);
 
@@ -189,15 +191,17 @@ public sealed class PaymentQueries(
     }
 
     /// <summary>
-    /// A transaction number (our payment id, or the provider's) matches exactly; anything else is a customer
-    /// name fragment (LIKE, with the user's % and _ taken literally).
+    /// A transaction number (our payment id, or the provider's) matches exactly; so does an obligation's
+    /// reference (case-insensitively), finding that obligation's payments; anything else is a customer name
+    /// fragment (LIKE, with the user's % and _ taken literally).
     /// </summary>
     /// <remarks>
     /// Shaped for a large table (docs/scenarios/large-lists.md). A name search first finds the partner's
     /// matching customers (a small table; LIKE '%x%' cannot use an index, so it must not run once per payment),
     /// then their payments through the obligation index; no matching customer, no payment query at all. A
     /// transaction number is two index seeks (primary key; (PartnerId, ProviderPaymentId)) rather than one OR
-    /// that scans.
+    /// that scans. An obligation reference is one seek on the unique (PartnerId, Reference) index, then the
+    /// payments through the obligation index; a term that is no reference falls through to the name search.
     /// </remarks>
     private async Task<IQueryable<CustomerPayment>> ApplySearchAsync(
         IQueryable<CustomerPayment> payments,
@@ -224,8 +228,22 @@ public sealed class PaymentQueries(
             return payments.Where(p => p.Id == id).Union(payments.Where(p => p.ProviderPaymentId == text));
         }
 
-        var pattern = "%" + EscapeLike(term) + "%";
         var partnerId = identity.PartnerId;
+        if (term.Length <= ObligationConfiguration.ReferenceMaxLength)
+        {
+            // Case-insensitive through the column's collation (the database default, CI): the same rule the
+            // unique (PartnerId, Reference) index uses, so at most one obligation of the partner matches.
+            var obligationIds = await db
+                .Obligations.Where(o => o.PartnerId == partnerId && o.Reference == term)
+                .Select(o => o.Id)
+                .ToListAsync(cancellationToken);
+            if (obligationIds is [var obligationId])
+            {
+                return payments.Where(p => p.ObligationId == obligationId);
+            }
+        }
+
+        var pattern = "%" + EscapeLike(term) + "%";
         var matching = db.Customers.Where(c =>
             c.PartnerId == partnerId && EF.Functions.Like(c.FullName, pattern, @"\")
         );

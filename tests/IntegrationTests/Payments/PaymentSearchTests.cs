@@ -1,17 +1,22 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Common;
 using Payment.Application.Payments;
+using Payment.Application.Persistence;
 using Payment.TestInfrastructure;
 
 namespace Payment.IntegrationTests.Payments;
 
-/// <summary>GET /api/payments?search=: a customer name fragment, or a transaction number (phase 5a).</summary>
+/// <summary>GET /api/payments?search=: a transaction number, a whole obligation reference, or a customer name fragment.</summary>
 [Collection(SqlServerTestGroup.Name)]
 public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlServer)
 {
     private const int MariaLopez = 2;
     private const int DavidKim = 3;
+    private const int GlobexPartnerId = 2;
+    private const int GlobexCustomerId = 4; // Sarah Thompson
 
     [Fact]
     public async Task A_name_fragment_finds_that_customers_payments_case_insensitively()
@@ -38,6 +43,70 @@ public class PaymentSearchTests(SqlServerFixture sqlServer) : ApiTestBase(sqlSer
 
         Assert.Equal(payment.Id, Assert.Single(byOurId.Items).Id);
         Assert.Equal(payment.Id, Assert.Single(byProviderId.Items).Id);
+    }
+
+    [Fact]
+    public async Task An_obligation_reference_finds_that_obligations_payments_case_insensitively()
+    {
+        var obligationId = await CreateObligationAsync(1000m, customerId: DavidKim);
+        var first = await CreatePaymentAsync(obligationId, 32m);
+        var second = await CreatePaymentAsync(obligationId, 33m);
+        // The same customer's other obligation: not part of the answer.
+        await CreatePaymentAsync(await CreateObligationAsync(1000m, customerId: DavidKim), 34m);
+        var reference = (await ReadObligationAsync(obligationId)).Reference;
+
+        var found = await SearchAsync(reference.ToLowerInvariant());
+
+        Assert.Equal([first.Id, second.Id], found.Items.Select(p => p.Id).Order());
+        Assert.Equal(2, found.TotalCount);
+        Assert.All(found.Items, p => Assert.Equal(reference, p.ObligationReference));
+    }
+
+    [Fact]
+    public async Task An_obligation_reference_is_matched_whole()
+    {
+        var obligationId = await CreateObligationAsync(1000m, customerId: DavidKim);
+        await CreatePaymentAsync(obligationId, 35m);
+        var reference = (await ReadObligationAsync(obligationId)).Reference;
+
+        // A part of a reference is no reference (and no customer name): nothing.
+        Assert.Empty((await SearchAsync(reference[..^2])).Items);
+    }
+
+    [Fact]
+    public async Task Each_partner_finds_only_its_own_obligation_under_a_shared_reference()
+    {
+        // References are unique per partner, not globally: Globex may use the same one as Acme.
+        var acmeObligation = await CreateObligationAsync(1000m, customerId: DavidKim);
+        var reference = (await ReadObligationAsync(acmeObligation)).Reference;
+        var globexObligation = await CreateObligationAsync(
+            1000m,
+            partnerId: GlobexPartnerId,
+            customerId: GlobexCustomerId
+        );
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope
+                .ServiceProvider.GetRequiredService<PaymentsDbContext>()
+                .Obligations.Where(o => o.Id == globexObligation)
+                .ExecuteUpdateAsync(o => o.SetProperty(x => x.Reference, reference), Ct);
+        }
+
+        var acmePayment = await CreatePaymentAsync(acmeObligation, 36m);
+        using var globex = ClientFor("globex", "carol");
+        using var posted = await PostPaymentAsync(globex, globexObligation, 37m);
+        Assert.Equal(HttpStatusCode.Created, posted.StatusCode);
+        var globexPayment = (await posted.Content.ReadFromJsonAsync<PaymentDetails>(Json, Ct))!;
+
+        var acmeFound = await SearchAsync(reference);
+        var globexFound = await globex.GetFromJsonAsync<PagedResult<PaymentDetails>>(
+            $"/api/payments?search={Uri.EscapeDataString(reference)}",
+            Json,
+            Ct
+        );
+
+        Assert.Equal(acmePayment.Id, Assert.Single(acmeFound.Items).Id);
+        Assert.Equal(globexPayment.Id, Assert.Single(globexFound!.Items).Id);
     }
 
     [Theory]
