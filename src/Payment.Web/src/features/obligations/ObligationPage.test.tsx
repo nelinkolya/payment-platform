@@ -280,6 +280,38 @@ describe('Obligation page: payment schedule', () => {
   })
 })
 
+describe('Obligation page: development tools', () => {
+  it('"Due now" asks the dev API to make the instalment due and run the collection, then refreshes', async () => {
+    let called = ''
+    let reads = 0
+    const user = renderPage(makeSchedule(fourOf250()))
+    server.use(
+      http.post('/api/dev/obligations/1/schedule/instalments/:id/due-now', ({ params }) => {
+        called = String(params.id)
+        state.schedule = makeSchedule([
+          instalment(1, { status: 'Charging', dueDate: '2026-12-02' }),
+          ...[2, 3, 4].map((n) => instalment(n)),
+        ])
+        return HttpResponse.json({ dueDate: '2026-12-02', collectionStarted: true })
+      }),
+      http.get('/api/obligations/1/schedule', () => {
+        reads++
+        return HttpResponse.json(state.schedule)
+      }),
+    )
+    await screen.findByRole('table', { name: 'Instalments' })
+
+    await user.click(
+      screen.getByRole('button', { name: 'Make instalment 1 due now (development)' }),
+    )
+
+    await waitFor(() => expect(called).toBe('inst-1'))
+    const row = (await screen.findByText('Charging')).closest('tr')!
+    expect(within(row).getByText(/Dec 2, 2026/)).toBeInTheDocument()
+    expect(reads).toBeGreaterThan(0)
+  })
+})
+
 describe('earliestDueDate', () => {
   it('is tomorrow in New York, not in UTC', () => {
     // 04:30 UTC on 1 Dec is still 30 Nov in New York: the earliest due date is 1 Dec.

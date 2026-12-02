@@ -1,7 +1,10 @@
+using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using Payment.Api.Background;
 using Payment.Api.Identity;
 using Payment.Application.Abstractions;
 using Payment.Application.Persistence;
+using Payment.Application.Schedules;
 using Payment.Domain;
 using Payment.Domain.Obligations;
 
@@ -70,5 +73,22 @@ internal static class DevelopmentEndpoints
             )
             .AddEndpointFilter<PartnerIdentityFilter>()
             .WithTags("Development");
+
+        // Demo of a scheduled debit without waiting for its date: the instalment becomes due today, and the
+        // collection job runs now instead of at its next scheduled time (when Hangfire is on).
+        app.MapPost(
+                "/api/dev/obligations/{id:int}/schedule/instalments/{instalmentId:guid}/due-now",
+                async (int id, Guid instalmentId, InstalmentDueNow dueNow, HttpContext http, CancellationToken ct) =>
+                {
+                    var dueDate = await dueNow.MakeDueAsync(id, instalmentId, ct);
+                    var jobs = http.RequestServices.GetService<IRecurringJobManager>();
+                    jobs?.Trigger(CollectionJob.Id);
+                    return Results.Ok(new DueNow(dueDate, CollectionStarted: jobs is not null));
+                }
+            )
+            .AddEndpointFilter<PartnerIdentityFilter>()
+            .WithTags("Development");
     }
+
+    public sealed record DueNow(DateOnly DueDate, bool CollectionStarted);
 }
