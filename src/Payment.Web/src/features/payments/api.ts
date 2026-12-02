@@ -229,11 +229,6 @@ export interface PaymentAttempt extends CreatePaymentInput {
 }
 
 /**
- * Did this failure leave the outcome unknown? No answer at all (network), a server error or gateway
- * error (5xx: the server may have committed before failing), a timeout (408) or throttling (429).
- * Only other 4xx answers are definite refusals.
- */
-/**
  * Refused locally, before sending: the request is too old to retry safely (the server forgets a key after 24
  * hours, so it would be a new payment). Definite: nothing was sent.
  */
@@ -244,6 +239,11 @@ export class RequestTooOldError extends Error {
   }
 }
 
+/**
+ * Did this failure leave the outcome unknown? No answer at all (network), a server error or gateway
+ * error (5xx: the server may have committed before failing), a timeout (408) or throttling (429).
+ * Only other 4xx answers are definite refusals.
+ */
 export function isUnknownOutcome(error: unknown): boolean {
   if (error instanceof RequestTooOldError) return false
   if (!(error instanceof ApiError)) return true

@@ -687,12 +687,12 @@ function renderObligation() {
       HttpResponse.json({ status: 404, code: 'not_found' }, { status: 404 }),
     ),
   )
-  renderInApp(
+  lastQueryClient = renderInApp(
     <Routes>
       <Route path="/obligations/:id" element={<ObligationPage />} />
     </Routes>,
     { url: '/obligations/1' },
-  )
+  ).queryClient
 }
 
 describe('Obligation page: the pending payment request', () => {
@@ -864,7 +864,11 @@ describe('Obligation page: the pending payment request', () => {
       const dialog = await screen.findByRole('dialog', { name: 'New payment' })
       await user.type(within(dialog).getByLabelText('Amount (USD)'), '40')
       await user.click(within(dialog).getByRole('button', { name: 'Create payment' }))
-      await waitFor(() => expect(posts).toBe(1))
+
+      // The automatic retry is really held back (waiting for focus), not merely not yet due.
+      const mutation = () => lastQueryClient!.getMutationCache().getAll()[0]
+      await waitFor(() => expect(mutation()?.state.isPaused).toBe(true))
+      expect(posts).toBe(1)
 
       focusManager.setFocused(true) // back after more than 24 hours: the paused retry runs now
 
