@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll } from 'vitest'
+import { resetPendingPayment } from '../features/payments/pendingPayment'
 import { useIdentityStore } from '../identity/identityStore'
 import { server } from './server'
 
@@ -18,6 +19,8 @@ afterEach(() => {
   cleanup()
   server.resetHandlers()
   localStorage.clear()
+  sessionStorage.clear()
+  resetPendingPayment()
   useIdentityStore.setState({ identity: null })
 })
 
