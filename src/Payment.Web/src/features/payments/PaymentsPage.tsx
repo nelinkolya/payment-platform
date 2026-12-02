@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import {
@@ -131,7 +132,9 @@ export function PaymentsPage() {
               <tr key={p.id} data-payment-id={p.id}>
                 <td>{formatDateTime(p.createdAt)}</td>
                 <td>{p.customerName}</td>
-                <td>{p.obligationReference}</td>
+                <td>
+                  <Link to={`/obligations/${p.obligationId}`}>{p.obligationReference}</Link>
+                </td>
                 <td className="num">{formatMoney(p.amount)}</td>
                 <td>
                   <span

@@ -90,6 +90,10 @@ describe('PaymentScrollList (keyset + virtualization)', () => {
     ).toBeInTheDocument()
     const row = document.querySelector('[data-payment-id="p-0"]') as HTMLElement
     expect(within(row).getByText('prov-1')).toBeInTheDocument()
+    expect(within(row).getByRole('link', { name: 'LN-1001' })).toHaveAttribute(
+      'href',
+      '/obligations/1',
+    )
     expect(
       within(row).getByRole('button', { name: 'Copy provider transaction number' }),
     ).toBeInTheDocument()

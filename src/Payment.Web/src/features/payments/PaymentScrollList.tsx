@@ -1,5 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useEffect, useMemo, useRef } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import { usePaymentScroll, type Payment, type ScrollFilters } from './api'
@@ -148,7 +149,9 @@ export const PaymentRow = memo(function PaymentRow({
     >
       <span role="cell">{formatDateTime(payment.createdAt)}</span>
       <span role="cell">{payment.customerName}</span>
-      <span role="cell">{payment.obligationReference}</span>
+      <span role="cell">
+        <Link to={`/obligations/${payment.obligationId}`}>{payment.obligationReference}</Link>
+      </span>
       <span role="cell" className="num">
         {formatMoney(payment.amount)}
       </span>
