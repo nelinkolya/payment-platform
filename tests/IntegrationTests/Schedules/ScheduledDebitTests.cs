@@ -80,30 +80,32 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
     public async Task Development_due_now_makes_one_instalment_due_today_and_the_job_debits_it()
     {
         var (obligationId, mandate, schedule) = await ScheduleWithMandateAsync(1000m, 4);
-        var third = schedule.Instalments[2];
+        // The first one (15 Jan): this test leaves nothing planned that falls due on a date other tests move the
+        // clock to, because the collection job debits every due instalment in the shared database, not one test's.
+        var chosen = schedule.Instalments[0];
         Assert.Equal(0, (await RunJobAsync()).GetValueOrDefault(CollectionOutcome.Charged)); // nothing due yet
 
-        using var response = await DueNowAsync(obligationId, third.Id, third.Version);
+        using var response = await DueNowAsync(obligationId, chosen.Id, chosen.Version);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         // No Hangfire in tests: the job is not triggered here; the test runs it below.
         Assert.False((await response.Content.ReadFromJsonAsync<DueNowAnswer>(Json, Ct))!.CollectionStarted);
         var after = await ReadScheduleAsync(obligationId);
-        var made = after.Instalments.Single(i => i.Id == third.Id);
+        var made = after.Instalments.Single(i => i.Id == chosen.Id);
         Assert.Equal(new DateOnly(2026, 12, 1), made.DueDate);
-        Assert.Equal(third.NominalDate, made.NominalDate); // still says where it came from
-        Assert.NotEqual(third.Version, EntityTags.Format(made.Version)); // a change like any other (ADR 0017)
+        Assert.Equal(chosen.NominalDate, made.NominalDate); // still says where it came from
+        Assert.NotEqual(chosen.Version, EntityTags.Format(made.Version)); // a change like any other (ADR 0017)
         Assert.NotNull(made.UpdatedByOperatorId); // and audited like one
-        Assert.All(after.Instalments.Where(i => i.Id != third.Id), i =>
+        Assert.All(after.Instalments.Where(i => i.Id != chosen.Id), i =>
             Assert.Equal(schedule.Instalments.Single(s => s.Id == i.Id).DueDate, i.DueDate)
         );
 
         var outcomes = await RunJobAsync();
 
         Assert.Equal(1, outcomes.GetValueOrDefault(CollectionOutcome.Charged));
-        var debit = await PaymentOfAsync(third.Id);
+        var debit = await PaymentOfAsync(chosen.Id);
         Assert.Equal((mandate.Id, 250m), (debit.MandateId, debit.Amount.Amount));
-        Assert.Equal(InstalmentStatus.Charging, await InstalmentStatusAsync(third.Id));
+        Assert.Equal(InstalmentStatus.Charging, await InstalmentStatusAsync(chosen.Id));
     }
 
     [Fact]
