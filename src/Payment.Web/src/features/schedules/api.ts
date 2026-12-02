@@ -197,17 +197,18 @@ export function earliestDueDate(now: Date = new Date()): string {
 
 /**
  * Development only (the dev API exists only in Development): makes an open instalment due today and runs the
- * collection job now, to watch a scheduled debit without waiting for its date. Live updates (or the schedule's
+ * collection job now (the ordinary run: every due instalment), to watch a scheduled debit without waiting. Live updates (or the schedule's
  * own polling while an instalment is Charging) then show the debit's progress.
  */
 export function useMakeDueNow() {
   const queryClient = useQueryClient()
   const partner = useIdentityStore((s) => s.identity?.partner)
   return useMutation({
-    mutationFn: (input: { obligationId: number; instalmentId: string }) =>
+    // The version shown, as for every instalment change (ADR 0017): a stale screen gets 412, not an overwrite.
+    mutationFn: (input: { obligationId: number; instalmentId: string; version: string }) =>
       apiRequest<{ dueDate: string; collectionStarted: boolean }>(
         `/api/dev/obligations/${input.obligationId}/schedule/instalments/${input.instalmentId}/due-now`,
-        { method: 'POST' },
+        { method: 'POST', headers: { 'If-Match': input.version } },
       ),
     onSettled: () => {
       if (partner) void queryClient.invalidateQueries({ queryKey: obligationKeys.all(partner) })

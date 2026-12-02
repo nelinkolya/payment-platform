@@ -109,7 +109,9 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
                         aria-label={`Make instalment ${i.sequence} due now (development)`}
                         title="Development only: make this instalment due today and run the collection now"
                         disabled={dueNow.isPending}
-                        onClick={() => dueNow.mutate({ obligationId, instalmentId: i.id })}
+                        onClick={() =>
+                          dueNow.mutate({ obligationId, instalmentId: i.id, version: i.version })
+                        }
                       >
                         Due now
                       </button>

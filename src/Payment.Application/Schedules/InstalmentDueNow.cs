@@ -24,9 +24,16 @@ public sealed class InstalmentDueNow(
     TimeProvider time
 )
 {
-    public async Task<DateOnly> MakeDueAsync(int obligationId, Guid instalmentId, CancellationToken cancellationToken)
+    public async Task<DateOnly> MakeDueAsync(
+        int obligationId,
+        Guid instalmentId,
+        string? ifMatch,
+        CancellationToken cancellationToken
+    )
     {
-        var today = BusinessTime.DateAt(time.GetUtcNow());
+        var operatorId = identity.OperatorId ?? throw new OperatorRequiredException();
+        var now = time.GetUtcNow();
+        var today = BusinessTime.DateAt(now);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var obligation = await balances.LockAsync(obligationId, cancellationToken);
@@ -40,24 +47,47 @@ public sealed class InstalmentDueNow(
                 i.Id == instalmentId
                 && db.PaymentSchedules.Any(s => s.Id == i.ScheduleId && s.ObligationId == obligationId)
             )
-            .Select(i => new { i.Status })
+            .Select(i => new { i.Status, i.Version })
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw new NotFoundException($"Instalment {instalmentId} of obligation {obligationId} was not found.");
+
+        // Like every instalment change (ADR 0017): based on the version the operator saw, compared under the lock.
+        switch (EntityTags.Evaluate(ifMatch, instalment.Version))
+        {
+            case IfMatchResult.Missing:
+                throw new PreconditionRequiredException();
+            case IfMatchResult.Stale:
+                throw new PreconditionFailedException("The instalment changed since you read it; reload it.");
+        }
+
         if (instalment.Status is not (InstalmentStatus.Planned or InstalmentStatus.Missed))
         {
             throw new DomainException(
-                "instalment_not_editable",
+                "instalment_not_planned",
                 $"Only a planned or missed instalment can be made due (this one is {instalment.Status})."
             );
         }
 
-        // Under the lock nothing else changes it; the status is checked again in the UPDATE all the same.
-        await db
+        // A missed instalment becomes planned again, as when an operator reschedules it (ADR 0016): the
+        // collection only debits planned ones. Under the lock nothing else writes it; the UPDATE re-checks anyway.
+        var updated = await db
             .ScheduledInstalments.Where(i =>
                 i.Id == instalmentId && (i.Status == InstalmentStatus.Planned || i.Status == InstalmentStatus.Missed)
             )
-            .ExecuteUpdateAsync(set => set.SetProperty(i => i.DueDate, today), cancellationToken);
-        Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, time.GetUtcNow());
+            .ExecuteUpdateAsync(
+                set =>
+                    set.SetProperty(i => i.DueDate, today)
+                        .SetProperty(i => i.Status, InstalmentStatus.Planned)
+                        .SetProperty(i => i.UpdatedAt, now)
+                        .SetProperty(i => i.UpdatedByOperatorId, operatorId),
+                cancellationToken
+            );
+        if (updated != 1)
+        {
+            throw new InvalidOperationException($"Instalment {instalmentId} was not updated under the lock.");
+        }
+
+        Notifications.Notifications.Add(db, identity.PartnerId, ChangeKinds.Obligations, now);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
         return today;

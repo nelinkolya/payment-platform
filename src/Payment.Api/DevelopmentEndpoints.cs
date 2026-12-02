@@ -75,12 +75,20 @@ internal static class DevelopmentEndpoints
             .WithTags("Development");
 
         // Demo of a scheduled debit without waiting for its date: the instalment becomes due today, and the
-        // collection job runs now instead of at its next scheduled time (when Hangfire is on).
+        // collection job runs now instead of at its next scheduled time (when Hangfire is on). That run is the
+        // ordinary one: it debits every partner's due instalments, not only this one.
         app.MapPost(
                 "/api/dev/obligations/{id:int}/schedule/instalments/{instalmentId:guid}/due-now",
-                async (int id, Guid instalmentId, InstalmentDueNow dueNow, HttpContext http, CancellationToken ct) =>
+                async (
+                    int id,
+                    Guid instalmentId,
+                    [Microsoft.AspNetCore.Mvc.FromHeader(Name = "If-Match")] string? ifMatch,
+                    InstalmentDueNow dueNow,
+                    HttpContext http,
+                    CancellationToken ct
+                ) =>
                 {
-                    var dueDate = await dueNow.MakeDueAsync(id, instalmentId, ct);
+                    var dueDate = await dueNow.MakeDueAsync(id, instalmentId, ifMatch, ct);
                     var jobs = http.RequestServices.GetService<IRecurringJobManager>();
                     jobs?.Trigger(CollectionJob.Id);
                     return Results.Ok(new DueNow(dueDate, CollectionStarted: jobs is not null));

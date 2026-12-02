@@ -83,14 +83,17 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
         var third = schedule.Instalments[2];
         Assert.Equal(0, (await RunJobAsync()).GetValueOrDefault(CollectionOutcome.Charged)); // nothing due yet
 
-        using var response = await DueNowAsync(obligationId, third.Id);
+        using var response = await DueNowAsync(obligationId, third.Id, third.Version);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // No Hangfire in tests: the job is not triggered here; the test runs it below.
+        Assert.False((await response.Content.ReadFromJsonAsync<DueNowAnswer>(Json, Ct))!.CollectionStarted);
         var after = await ReadScheduleAsync(obligationId);
         var made = after.Instalments.Single(i => i.Id == third.Id);
         Assert.Equal(new DateOnly(2026, 12, 1), made.DueDate);
         Assert.Equal(third.NominalDate, made.NominalDate); // still says where it came from
         Assert.NotEqual(third.Version, EntityTags.Format(made.Version)); // a change like any other (ADR 0017)
+        Assert.NotNull(made.UpdatedByOperatorId); // and audited like one
         Assert.All(after.Instalments.Where(i => i.Id != third.Id), i =>
             Assert.Equal(schedule.Instalments.Single(s => s.Id == i.Id).DueDate, i.DueDate)
         );
@@ -113,21 +116,64 @@ public sealed class ScheduledDebitTests(SqlServerFixture sqlServer) : ApiTestBas
             Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
         }
 
-        using var notOpen = await DueNowAsync(obligationId, first.Id);
+        var cancelledVersion = EntityTags.Format(
+            (await ReadScheduleAsync(obligationId)).Instalments.Single(i => i.Id == first.Id).Version
+        );
+        var second = schedule.Instalments[1];
+
+        using var notOpen = await DueNowAsync(obligationId, first.Id, cancelledVersion);
+        using var stale = await DueNowAsync(obligationId, first.Id, first.Version);
+        using var withoutVersion = await DueNowAsync(obligationId, second.Id, null);
         using var globex = ClientFor("globex", "carol");
-        using var foreign = await globex.PostAsync(DueNowUrl(obligationId, schedule.Instalments[1].Id), null, Ct);
+        using var foreign = await globex.SendAsync(DueNowRequest(obligationId, second.Id, second.Version), Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, notOpen.StatusCode);
+        Assert.Contains("instalment_not_planned", await notOpen.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Equal((HttpStatusCode)428, withoutVersion.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
     }
 
-    private static string DueNowUrl(int obligationId, Guid instalmentId) =>
-        $"/api/dev/obligations/{obligationId}/schedule/instalments/{instalmentId}/due-now";
+    [Fact]
+    public async Task Development_due_now_on_a_missed_instalment_plans_it_again_so_the_job_debits_it()
+    {
+        var (obligationId, _, schedule) = await ScheduleWithMandateAsync(1000m, 4);
+        var first = schedule.Instalments[0];
+        _clock.SetUtcNow(OnFirstDueDate);
+        await RunJobAsync();
+        using (await SendWebhookAsync((await PaymentOfAsync(first.Id)).Id, "declined", "insufficient_funds")) { }
+        Assert.Equal(InstalmentStatus.Missed, await InstalmentStatusAsync(first.Id));
+        var missed = (await ReadScheduleAsync(obligationId)).Instalments.Single(i => i.Id == first.Id);
 
-    private async Task<HttpResponseMessage> DueNowAsync(int obligationId, Guid instalmentId)
+        using var response = await DueNowAsync(obligationId, first.Id, EntityTags.Format(missed.Version));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(InstalmentStatus.Planned, await InstalmentStatusAsync(first.Id));
+        Assert.Equal(1, (await RunJobAsync()).GetValueOrDefault(CollectionOutcome.Charged));
+        Assert.Equal(InstalmentStatus.Charging, await InstalmentStatusAsync(first.Id));
+    }
+
+    private sealed record DueNowAnswer(DateOnly DueDate, bool CollectionStarted);
+
+    private static HttpRequestMessage DueNowRequest(int obligationId, Guid instalmentId, string? version)
+    {
+        var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/api/dev/obligations/{obligationId}/schedule/instalments/{instalmentId}/due-now"
+        );
+        if (version is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", version);
+        }
+
+        return request;
+    }
+
+    private async Task<HttpResponseMessage> DueNowAsync(int obligationId, Guid instalmentId, string? version)
     {
         using var client = ClientFor();
-        return await client.PostAsync(DueNowUrl(obligationId, instalmentId), null, Ct);
+        using var request = DueNowRequest(obligationId, instalmentId, version);
+        return await client.SendAsync(request, Ct);
     }
 
     [Fact]
