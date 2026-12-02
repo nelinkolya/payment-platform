@@ -5,6 +5,8 @@ import { ApiError } from '../../api/client'
 import { formatDateTime, formatMoney } from '../../format'
 import { usePaymentScroll, type Payment, type ScrollFilters } from './api'
 import { ProviderTransaction } from './ProviderTransaction'
+import { TraceLink } from './TraceLink'
+import { showTraceLinks } from './traceLinks'
 
 export const ROW_HEIGHT = 40
 const OVERSCAN = 8
@@ -70,7 +72,7 @@ export function PaymentScrollList({ filters }: Props) {
 
   return (
     <div
-      className="scroll-list"
+      className={showTraceLinks() ? 'scroll-list with-trace' : 'scroll-list'}
       role="table"
       aria-label="All payments"
       aria-rowcount={hasNextPage ? -1 : rows.length + 1 /* the header row */}
@@ -84,6 +86,7 @@ export function PaymentScrollList({ filters }: Props) {
         </span>
         <span role="columnheader">Status</span>
         <span role="columnheader">Provider transaction</span>
+        {showTraceLinks() && <span role="columnheader">Trace</span>}
       </div>
       <div ref={viewport} className="scroll-viewport" data-testid="scroll-viewport">
         <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -161,6 +164,11 @@ export const PaymentRow = memo(function PaymentRow({
       <span role="cell">
         <ProviderTransaction id={payment.providerPaymentId} />
       </span>
+      {showTraceLinks() && (
+        <span role="cell">
+          <TraceLink paymentId={payment.id} />
+        </span>
+      )}
     </div>
   )
 })

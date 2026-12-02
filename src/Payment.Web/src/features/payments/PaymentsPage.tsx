@@ -16,6 +16,8 @@ import { CreatePaymentDialog } from './CreatePaymentDialog'
 import { usePendingPayment } from './pendingPayment'
 import { PendingPaymentNotice } from './PendingPaymentNotice'
 import { ProviderTransaction } from './ProviderTransaction'
+import { TraceLink } from './TraceLink'
+import { showTraceLinks } from './traceLinks'
 import { RefundDialog } from './RefundDialog'
 import { SearchBox } from './SearchBox'
 import { StatsRow } from './StatsRow'
@@ -125,6 +127,7 @@ export function PaymentsPage() {
               <th>Provider transaction</th>
               <th>Operator</th>
               <th>Refund</th>
+              {showTraceLinks() && <th>Trace</th>}
             </tr>
           </thead>
           <tbody>
@@ -167,6 +170,11 @@ export function PaymentsPage() {
                     </button>
                   )}
                 </td>
+                {showTraceLinks() && (
+                  <td>
+                    <TraceLink paymentId={p.id} />
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
