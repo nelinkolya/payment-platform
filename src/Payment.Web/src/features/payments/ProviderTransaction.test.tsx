@@ -15,6 +15,8 @@ describe('ProviderTransaction', () => {
   it('has the whole number in the page (selecting it by hand copies all of it), shortened only visually', () => {
     render(<ProviderTransaction id={ID} />)
 
+    expect(copyButton()).not.toHaveTextContent(/\w/) // an icon, no word on the button
+
     const number = screen.getByText(ID)
     expect(number.closest('code')).toHaveAttribute('title', ID)
     expect(copyButton()).toHaveAccessibleDescription(ID)
@@ -27,10 +29,12 @@ describe('ProviderTransaction', () => {
     await user.click(copyButton())
 
     expect(await navigator.clipboard.readText()).toBe(ID)
-    expect(copyButton()).toHaveTextContent('Copied')
+    expect(copyButton()).toHaveAttribute('data-status', 'copied')
+    expect(copyButton()).toHaveAttribute('title', 'Copied')
     expect(screen.getByRole('status')).toHaveTextContent('Copied')
     act(() => vi.advanceTimersByTime(1500))
-    expect(copyButton()).toHaveTextContent(/^Copy$/)
+    expect(copyButton()).toHaveAttribute('data-status', 'idle')
+    expect(copyButton()).toHaveAttribute('title', 'Copy')
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
@@ -43,7 +47,7 @@ describe('ProviderTransaction', () => {
     await user.click(copyButton())
     act(() => vi.advanceTimersByTime(1000))
 
-    expect(copyButton()).toHaveTextContent('Copied') // 2 s after the first click, 1 s after the second
+    expect(copyButton()).toHaveAttribute('data-status', 'copied') // 2 s after the first click, 1 s after the second
   })
 
   it('says so when the clipboard refuses', async () => {
@@ -53,7 +57,7 @@ describe('ProviderTransaction', () => {
 
     await user.click(copyButton())
 
-    expect(copyButton()).toHaveTextContent('Copy failed')
+    expect(copyButton()).toHaveAttribute('data-status', 'failed')
     expect(screen.getByRole('status')).toHaveTextContent('Copy failed')
   })
 

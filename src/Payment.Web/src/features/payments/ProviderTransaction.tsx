@@ -15,8 +15,8 @@ const STATUS_TEXT: Record<CopyStatus, string> = {
  * - The whole number is in the page, shortened only visually from the left (the provider's ids are UUID v7,
  *   whose beginning is a timestamp alike for nearby payments; the end tells rows apart). So selecting it by hand,
  *   when the clipboard is refused, copies the whole number too; the tooltip shows it as well.
- * - Copy writes the whole number to the clipboard. The result is shown on the button and announced through a
- *   live region; the button's name stays the same.
+ * - A copy icon button writes the whole number to the clipboard. The result is shown by its icon (a check
+ *   mark or a cross) and tooltip, and announced through a live region; the button's name stays the same.
  * - No number yet ("—"): the provider has not registered the payment (still being submitted, refused before it
  *   got one, or an unknown outcome still being reconciled).
  */
@@ -62,16 +62,47 @@ export function ProviderTransaction({ id }: { id: string | null }) {
       </code>
       <button
         type="button"
-        className="copy"
+        className={`copy icon copy-${copy.status}`}
         aria-label="Copy provider transaction number"
         aria-describedby={numberId}
+        title={copy.status === 'idle' ? 'Copy' : STATUS_TEXT[copy.status]}
+        data-status={copy.status}
         onClick={() => void copyId(id)}
       >
-        {copy.status === 'idle' ? 'Copy' : STATUS_TEXT[copy.status]}
+        <Icon status={copy.status} />
       </button>
       <span role="status" className="visually-hidden">
         {STATUS_TEXT[copy.status]}
       </span>
     </span>
+  )
+}
+
+/** Copy (two sheets), then a check mark or a cross for a moment. Decorative: the button has its own name. */
+function Icon({ status }: { status: CopyStatus }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {status === 'copied' ? (
+        <path d="M20 6 9 17l-5-5" />
+      ) : status === 'failed' ? (
+        <path d="M18 6 6 18M6 6l12 12" />
+      ) : (
+        <>
+          <rect x="9" y="9" width="12" height="12" rx="2" />
+          <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+        </>
+      )}
+    </svg>
   )
 }
