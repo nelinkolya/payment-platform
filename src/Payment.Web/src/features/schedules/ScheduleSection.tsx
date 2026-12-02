@@ -81,7 +81,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
               <td>{i.updatedBy ?? '—'}</td>
               <td className="row-actions">
                 {isEditable(i.status) && (
-                  <>
+                  <div>
                     <button type="button" onClick={() => setEditingId(i.id)}>
                       Edit
                     </button>
@@ -95,7 +95,7 @@ export function ScheduleSection({ obligationId }: { obligationId: number }) {
                     >
                       Cancel
                     </button>
-                  </>
+                  </div>
                 )}
               </td>
             </tr>
