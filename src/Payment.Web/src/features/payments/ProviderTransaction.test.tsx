@@ -43,8 +43,13 @@ describe('ProviderTransaction', () => {
     render(<ProviderTransaction id={ID} />)
     await user.click(copyButton())
     act(() => vi.advanceTimersByTime(1000))
+    const firstAnnouncement = screen.getByRole('status').firstElementChild
 
     await user.click(copyButton())
+    // A new node with the same words: screen readers announce the repeated copy too.
+    const second = screen.getByRole('status').firstElementChild
+    expect(second).not.toBe(firstAnnouncement)
+    expect(second).toHaveTextContent('Copied')
     act(() => vi.advanceTimersByTime(700))
 
     // 1.7 s after the first click (its timer would have reset it), 0.7 s after the second.
