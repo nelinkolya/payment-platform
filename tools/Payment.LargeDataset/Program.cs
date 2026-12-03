@@ -8,9 +8,12 @@ using Payment.LargeDataset;
 //   dotnet run --project tools/Payment.LargeDataset -- seed    --connection "<…;Database=PaymentDbLarge;…>" [--payments 1000000]
 //   dotnet run --project tools/Payment.LargeDataset -- measure --connection "<…>" [--out report.md]
 //   dotnet run --project tools/Payment.LargeDataset -- reset   --connection "<…>"
+//   dotnet run --project tools/Payment.LargeDataset -- measure-notifications --connection "<…>" [--sizes 10000,100000] [--out report.md]
 if (args.Length == 0 || Option(args, "--connection") is not { } connectionString)
 {
-    Console.Error.WriteLine("Usage: seed|measure|reset --connection \"<connection string to a …Large database>\"");
+    Console.Error.WriteLine(
+        "Usage: seed|measure|measure-notifications|reset --connection \"<connection string to a …Large database>\""
+    );
     return 1;
 }
 
@@ -64,21 +67,7 @@ switch (args[0])
         return 0;
 
     case "measure":
-        // The schema of this branch (e.g. new indexes) before measuring it.
-        await using (
-            var db = new Payment.Application.Persistence.PaymentsDbContext(
-                new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Payment.Application.Persistence.PaymentsDbContext>()
-                    .UseSqlServer(connectionString, sql => sql.CommandTimeout(600))
-                    .Options
-            )
-        )
-        {
-            await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.MigrateAsync(
-                db.Database,
-                cancel.Token
-            );
-        }
-
+        await MigrateAsync(connectionString, cancel.Token);
         var report = await new Measurer(connectionString, partnerId: 1).MeasureAsync(
             await Scenarios.ForAsync(connectionString, cancel.Token),
             cancel.Token
@@ -91,9 +80,39 @@ switch (args[0])
 
         return 0;
 
+    case "measure-notifications":
+        await MigrateAsync(connectionString, cancel.Token);
+        var sizes = (Option(args, "--sizes") ?? "10000,100000,1000000")
+            .Split(',')
+            .Select(size => int.Parse(size, System.Globalization.CultureInfo.InvariantCulture))
+            .ToList();
+        var notificationsReport = await new NotificationsMeasurer(connectionString).MeasureAsync(
+            sizes,
+            Console.Out,
+            cancel.Token
+        );
+        Console.WriteLine(notificationsReport);
+        if (Option(args, "--out") is { } notificationsPath)
+        {
+            await File.WriteAllTextAsync(notificationsPath, notificationsReport, cancel.Token);
+        }
+
+        return 0;
+
     default:
         Console.Error.WriteLine($"Unknown command '{args[0]}'.");
         return 1;
+}
+
+// The schema of this branch (e.g. new indexes) before measuring it.
+static async Task MigrateAsync(string connectionString, CancellationToken cancellationToken)
+{
+    await using var db = new Payment.Application.Persistence.PaymentsDbContext(
+        new DbContextOptionsBuilder<Payment.Application.Persistence.PaymentsDbContext>()
+            .UseSqlServer(connectionString, sql => sql.CommandTimeout(600))
+            .Options
+    );
+    await db.Database.MigrateAsync(cancellationToken);
 }
 
 static string? Option(string[] args, string name)
