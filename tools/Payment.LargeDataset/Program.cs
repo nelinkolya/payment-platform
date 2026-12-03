@@ -8,11 +8,12 @@ using Payment.LargeDataset;
 //   dotnet run --project tools/Payment.LargeDataset -- seed    --connection "<…;Database=PaymentDbLarge;…>" [--payments 1000000]
 //   dotnet run --project tools/Payment.LargeDataset -- measure --connection "<…>" [--out report.md]
 //   dotnet run --project tools/Payment.LargeDataset -- reset   --connection "<…>"
+//   dotnet run --project tools/Payment.LargeDataset -- measure-writes --connection "<…>" [--out report.md]
 //   dotnet run --project tools/Payment.LargeDataset -- measure-notifications --connection "<…>" [--sizes 10000,100000] [--out report.md]
 if (args.Length == 0 || Option(args, "--connection") is not { } connectionString)
 {
     Console.Error.WriteLine(
-        "Usage: seed|measure|measure-notifications|reset --connection \"<connection string to a …Large database>\""
+        "Usage: seed|measure|measure-writes|measure-notifications|reset --connection \"<connection string to a …Large database>\""
     );
     return 1;
 }
@@ -95,6 +96,17 @@ switch (args[0])
         if (Option(args, "--out") is { } notificationsPath)
         {
             await File.WriteAllTextAsync(notificationsPath, notificationsReport, cancel.Token);
+        }
+
+        return 0;
+
+    case "measure-writes":
+        await MigrateAsync(connectionString, cancel.Token);
+        var writesReport = await new WritesMeasurer(connectionString).MeasureAsync(Console.Out, cancel.Token);
+        Console.WriteLine(writesReport);
+        if (Option(args, "--out") is { } writesPath)
+        {
+            await File.WriteAllTextAsync(writesPath, writesReport, cancel.Token);
         }
 
         return 0;
