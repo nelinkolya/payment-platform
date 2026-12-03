@@ -26,7 +26,7 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<CustomerPa
             .HasOne<Operator>()
             .WithMany()
             .HasForeignKey(p => p.CreatedByOperatorId)
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.Restrict); // no index: lists join from the payment to its operator (ADR 0020)
 
         // The dashboard list: partner's payments, optionally by status, newest first.
         builder

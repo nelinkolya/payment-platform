@@ -41,5 +41,8 @@ internal sealed class RefundConfiguration : IEntityTypeConfiguration<Refund>
         builder.HasIndex(r => new { r.PartnerId, r.Status }).IncludeProperties(r => r.Amount); // the stats row
         // A payment's latest refund (shown on every payments list row): the filtered index above cannot serve it.
         builder.HasIndex(r => new { r.PaymentId, r.CreatedAt });
+        // Foreign-key indexes of a low-volume table, kept as the EF convention made them (ADR 0020).
+        builder.HasIndex(r => r.ObligationId);
+        builder.HasIndex(r => r.CreatedByOperatorId);
     }
 }

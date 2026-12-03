@@ -55,7 +55,7 @@ internal sealed class WritesMeasurer(string connectionString)
             var after = await QueryStatsAsync(connection, ct);
             foreach (var table in Tables)
             {
-                var runs = after[table].Executions - before.GetValueOrDefault(table).Executions;
+                var runs = after.GetValueOrDefault(table).Executions - before.GetValueOrDefault(table).Executions;
                 if (runs != PaymentsPerRound)
                 {
                     throw new InvalidOperationException(
@@ -66,8 +66,10 @@ internal sealed class WritesMeasurer(string connectionString)
                 results[table]
                     .Add(
                         (
-                            (double)(after[table].Reads - before.GetValueOrDefault(table).Reads) / runs,
-                            (double)(after[table].Writes - before.GetValueOrDefault(table).Writes) / runs,
+                            (double)(after.GetValueOrDefault(table).Reads - before.GetValueOrDefault(table).Reads)
+                                / runs,
+                            (double)(after.GetValueOrDefault(table).Writes - before.GetValueOrDefault(table).Writes)
+                                / runs,
                             ticks[table] * 1_000_000.0 / Stopwatch.Frequency / runs
                         )
                     );
@@ -170,7 +172,13 @@ internal sealed class WritesMeasurer(string connectionString)
             connection
         );
         await using var reader = await pick.ExecuteReaderAsync(ct);
-        await reader.ReadAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            throw new InvalidOperationException(
+                $"Partner {PartnerId} needs an obligation and an operator: seed first."
+            );
+        }
+
         return new Template(reader.GetInt32(0), reader.GetInt32(1));
     }
 
@@ -187,7 +195,9 @@ internal sealed class WritesMeasurer(string connectionString)
                    SUM(qs.execution_count), SUM(qs.total_logical_reads), SUM(qs.total_logical_writes)
             FROM sys.dm_exec_query_stats AS qs
             CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
-            WHERE st.text LIKE '%-- measure-writes:%' AND st.text NOT LIKE '%dm_exec_query_stats%'
+            CROSS APPLY (SELECT CAST(value AS int) AS dbid FROM sys.dm_exec_plan_attributes(qs.plan_handle)
+                         WHERE attribute = 'dbid') AS pa
+            WHERE pa.dbid = DB_ID() AND st.text LIKE '%-- measure-writes:%' AND st.text NOT LIKE '%dm_exec_query_stats%'
             GROUP BY SUBSTRING(st.text, CHARINDEX('measure-writes:', st.text) + 15,
                                CHARINDEX(CHAR(10), st.text, CHARINDEX('measure-writes:', st.text)) - CHARINDEX('measure-writes:', st.text) - 15)
             """,
@@ -203,43 +213,54 @@ internal sealed class WritesMeasurer(string connectionString)
         return stats;
     }
 
-    /// <summary>One inbox event and one ledger entry per settled payment of the seed, once.</summary>
+    /// <summary>
+    /// One inbox event per finished payment and one ledger entry per settled one, for those that have none yet: in
+    /// one transaction, so an interrupted fill leaves nothing half done and a rerun only adds what is missing.
+    /// </summary>
     private static async Task FillAsync(SqlConnection connection, TextWriter log, CancellationToken ct)
     {
-        await using var check = new SqlCommand(
-            "SELECT (SELECT COUNT_BIG(*) FROM dbo.InboxMessages), (SELECT COUNT_BIG(*) FROM dbo.LedgerEntries)",
-            connection
-        );
-        await using (var reader = await check.ExecuteReaderAsync(ct))
-        {
-            await reader.ReadAsync(ct);
-            if (reader.GetInt64(0) > 0 && reader.GetInt64(1) > 0)
-            {
-                return;
-            }
-        }
-
         var watch = Stopwatch.StartNew();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
         await using var fill = new SqlCommand(
             """
             INSERT INTO dbo.InboxMessages (EventId, OccurredAt, Outcome, PaymentId, ReceivedAt, Type)
-            SELECT 'evt_' + REPLACE(CONVERT(varchar(36), Id), '-', ''), UpdatedAt, Status, Id, UpdatedAt,
-                   CASE Status WHEN 'Succeeded' THEN 'payment.succeeded' ELSE 'payment.failed' END
-            FROM dbo.Payments AS p WHERE p.Status IN ('Succeeded', 'Failed')
+            SELECT 'evt_' + REPLACE(CONVERT(varchar(36), p.Id), '-', ''), p.UpdatedAt, p.Status, p.Id, p.UpdatedAt,
+                   CASE p.Status WHEN 'Succeeded' THEN 'payment.succeeded' ELSE 'payment.failed' END
+            FROM dbo.Payments AS p
+            WHERE p.Status IN ('Succeeded', 'Failed')
+              AND NOT EXISTS (SELECT 1 FROM dbo.InboxMessages AS m WHERE m.PaymentId = p.Id)
             ORDER BY p.UpdatedAt;
+            DECLARE @inbox int = @@ROWCOUNT;
 
             INSERT INTO dbo.LedgerEntries (Amount, CreatedAt, Currency, ObligationId, PartnerId, PaymentId, RefundId, Type)
-            SELECT Amount, UpdatedAt, Currency, ObligationId, PartnerId, Id, NULL, N'PaymentSettled'
-            FROM dbo.Payments AS p WHERE p.Status = 'Succeeded'
+            SELECT p.Amount, p.UpdatedAt, p.Currency, p.ObligationId, p.PartnerId, p.Id, NULL, N'PaymentSettled'
+            FROM dbo.Payments AS p
+            WHERE p.Status = 'Succeeded'
+              AND NOT EXISTS (SELECT 1 FROM dbo.LedgerEntries AS e WHERE e.PaymentId = p.Id AND e.Type = N'PaymentSettled')
             ORDER BY p.UpdatedAt;
+            SELECT @inbox, @@ROWCOUNT;
             """,
-            connection
+            connection,
+            transaction
         )
         {
             CommandTimeout = 1_800,
         };
-        await fill.ExecuteNonQueryAsync(ct);
-        log.WriteLine($"Filled the inbox and the ledger from the seeded payments in {watch.Elapsed.TotalSeconds:N0} s");
+        long inbox,
+            ledger;
+        await using (var reader = await fill.ExecuteReaderAsync(ct))
+        {
+            await reader.ReadAsync(ct);
+            (inbox, ledger) = (reader.GetInt32(0), reader.GetInt32(1));
+        }
+
+        await transaction.CommitAsync(ct);
+        if (inbox + ledger > 0)
+        {
+            log.WriteLine(
+                $"Filled {inbox:N0} inbox events and {ledger:N0} ledger entries in {watch.Elapsed.TotalSeconds:N0} s"
+            );
+        }
     }
 
     private static async Task<(long Rows, int Indexes)> TableShapeAsync(

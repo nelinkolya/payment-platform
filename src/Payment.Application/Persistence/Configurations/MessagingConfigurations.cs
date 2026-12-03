@@ -57,7 +57,8 @@ public sealed class InboxMessageConfiguration : IEntityTypeConfiguration<InboxMe
             .UseCollation("Latin1_General_100_BIN2");
         builder.Property(m => m.Type).HasMaxLength(50).IsUnicode(false).IsRequired();
         builder.Property(m => m.Outcome).HasMaxLength(100).IsRequired();
-        builder.HasIndex(m => m.PaymentId);
+        // No index on PaymentId: nothing reads the inbox by payment (events are found by EventId), and every
+        // provider event would maintain it (ADR 0020).
         builder.HasIndex(m => m.ReceivedAt); // cleanup deletes by age
     }
 }
