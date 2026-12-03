@@ -69,8 +69,21 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         builder.ToTable("Notifications");
         builder.HasKey(n => n.Id);
         builder.Property(n => n.Kinds).HasConversion<int>();
-        // The publisher's query: unpublished rows in order. Filtered, so published rows cost nothing.
-        builder.HasIndex(n => n.Id).HasFilter("[PublishedAt] IS NULL").HasDatabaseName("IX_Notifications_Pending");
+        // The publisher's query: unpublished rows in order. Filtered, so published rows cost nothing; covering, so
+        // the poll need not read the table. PublishedAt is included too: without it SQL Server re-checks an IS NULL
+        // filter in the table (a key lookup per row). Without the INCLUDE a plan compiled while the table was small
+        // scanned the clustered index and stayed cached as the table grew; with it, that plan was never seen
+        // (measured: docs/adr/0018-live-updates.md).
+        builder
+            .HasIndex(n => n.Id)
+            .HasFilter("[PublishedAt] IS NULL")
+            .IncludeProperties(n => new
+            {
+                n.PartnerId,
+                n.Kinds,
+                n.PublishedAt,
+            })
+            .HasDatabaseName("IX_Notifications_Pending");
         builder.HasIndex(n => n.PublishedAt).HasFilter("[PublishedAt] IS NOT NULL"); // cleanup by age
     }
 }
