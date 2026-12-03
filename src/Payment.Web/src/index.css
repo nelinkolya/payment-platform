@@ -242,6 +242,11 @@ th {
   box-sizing: border-box;
 }
 
+/* Development builds add the trace link column. */
+.scroll-list.with-trace .scroll-row {
+  grid-template-columns: 13rem 1fr 9rem 7rem 7rem 11rem 4.5rem;
+}
+
 .scroll-head {
   position: static;
   font-weight: 600;

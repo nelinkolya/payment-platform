@@ -34,5 +34,6 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
+    unstubEnvs: true, // vi.stubEnv is undone after every test, even a failed one
   },
 })

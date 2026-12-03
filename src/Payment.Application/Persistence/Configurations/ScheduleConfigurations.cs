@@ -33,6 +33,9 @@ internal sealed class PaymentScheduleConfiguration : IEntityTypeConfiguration<Pa
             .OnDelete(DeleteBehavior.Restrict);
         // One schedule per obligation: decided by the index, not by a check (ADR 0014).
         builder.HasIndex(s => s.ObligationId).IsUnique();
+        // Foreign-key indexes of a low-volume table, kept as the EF convention made them (ADR 0020).
+        builder.HasIndex(s => s.PartnerId);
+        builder.HasIndex(s => s.CreatedByOperatorId);
         builder.Ignore(s => s.PlannedAmount);
         builder.HasMany(s => s.Instalments).WithOne().HasForeignKey(i => i.ScheduleId).OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(s => s.Instalments).UsePropertyAccessMode(PropertyAccessMode.Field);
@@ -56,5 +59,7 @@ internal sealed class ScheduledInstalmentConfiguration : IEntityTypeConfiguratio
             .HasForeignKey(i => i.UpdatedByOperatorId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(i => new { i.ScheduleId, i.Sequence }).IsUnique();
+        // Foreign-key indexes of a low-volume table, kept as the EF convention made them (ADR 0020).
+        builder.HasIndex(i => i.UpdatedByOperatorId);
     }
 }

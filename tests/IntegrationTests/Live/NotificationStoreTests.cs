@@ -1,3 +1,5 @@
+using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Payment.Application.Notifications;
@@ -58,6 +60,60 @@ public sealed class NotificationStoreTests(SqlServerFixture sqlServer) : ApiTest
         var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
         Assert.False(await db.Notifications.AnyAsync(n => n.PublishedAt != null, Ct));
         Assert.True(await db.Notifications.AnyAsync(n => n.PublishedAt == null, Ct));
+    }
+
+    [Fact]
+    public async Task The_poll_compiled_on_a_small_table_reads_only_the_pending_index()
+    {
+        // Regression (ADR 0018): compiled while the table was small, the poll's plan scanned the clustered index
+        // and stayed cached as the table grew (an idle poll read 75 pages at 10 000 published rows, 735 at
+        // 100 000). The covering filtered index is the plan at any size; this table is small, the risky case.
+        await AddAsync(1, ChangeKinds.Payments);
+        await PublishAsync((_, _) => Task.CompletedTask);
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+        // The publisher's own command (its SQL and its typed @p, sent as sp_executesql like the API sends it) with
+        // its actual plan, on a connection of its own (not pooled: STATISTICS XML stays on for the connection's life).
+        await using var poll = NotificationStore.Pending(db, 200).CreateDbCommand();
+        var unpooled = new SqlConnectionStringBuilder(db.Database.GetConnectionString()) { Pooling = false };
+        await using var connection = new SqlConnection(unpooled.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using (var on = new SqlCommand("SET STATISTICS XML ON", connection))
+        {
+            await on.ExecuteNonQueryAsync(Ct);
+        }
+
+        var plans = new List<XDocument>();
+        await using (var command = new SqlCommand(poll.CommandText, connection))
+        {
+            foreach (SqlParameter parameter in poll.Parameters)
+            {
+                command.Parameters.Add(((ICloneable)parameter).Clone());
+            }
+
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            do
+            {
+                // The query's rows first, then its plan as a result set of its own.
+                var isPlan = reader.FieldCount == 1 && reader.GetName(0).Contains("Showplan", StringComparison.Ordinal);
+                while (await reader.ReadAsync(Ct))
+                {
+                    if (isPlan)
+                    {
+                        plans.Add(XDocument.Parse(reader.GetString(0)));
+                    }
+                }
+            } while (await reader.NextResultAsync(Ct));
+        }
+
+        Assert.Single(plans);
+        var indexes = plans
+            .SelectMany(plan => plan.Descendants().Where(e => e.Name.LocalName == "Object"))
+            .Where(o => (string?)o.Attribute("Table") == "[Notifications]")
+            .Select(o => (string?)o.Attribute("Index"))
+            .Distinct()
+            .ToList();
+        Assert.Equal(["[IX_Notifications_Pending]"], indexes);
     }
 
     private async Task AddAsync(int partnerId, ChangeKinds kinds)

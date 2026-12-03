@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Payment.Application.Idempotency;
 using Payment.Application.Messaging;
 using Payment.Application.Notifications;
@@ -66,6 +67,10 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public static void ApplyConventions(ModelConfigurationBuilder configurationBuilder)
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
+
+        // No index for every foreign key by default: each one is declared where something reads by it (or kept on
+        // purpose), so a busy table does not maintain indexes nothing reads. Measured: docs/adr/0020-foreign-key-indexes.md.
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
 
         // Money and every decimal: decimal(19,2), see ADR 0003.
         configurationBuilder.Properties<Money>().HaveConversion<MoneyConverter>().HavePrecision(19, 2);
