@@ -35,6 +35,7 @@ public sealed class ObligationConfiguration : IEntityTypeConfiguration<Obligatio
 
         builder.HasOne<Partner>().WithMany().HasForeignKey(o => o.PartnerId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Customer>().WithMany().HasForeignKey(o => o.CustomerId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(o => o.CustomerId); // the payments search by customer name goes through it
         builder.HasIndex(o => new { o.PartnerId, o.Reference }).IsUnique();
         builder.HasData(SeedData.Obligations);
     }

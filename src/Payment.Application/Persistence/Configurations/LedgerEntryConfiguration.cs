@@ -38,5 +38,7 @@ internal sealed class LedgerEntryConfiguration : IEntityTypeConfiguration<Ledger
 
         builder.HasIndex(e => new { e.PaymentId, e.Type }).IsUnique().HasDatabaseName(UniquePaymentType);
         builder.HasIndex(e => e.ObligationId);
+        builder.HasIndex(e => e.RefundId);
+        // No index on PartnerId: nothing reads the ledger by partner, and every settled payment would maintain it.
     }
 }

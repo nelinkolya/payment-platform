@@ -39,5 +39,9 @@ internal sealed class MandateConfiguration : IEntityTypeConfiguration<Mandate>
             .HasFilter("[Status] IN ('Pending', 'Active')")
             .HasDatabaseName(LiveMandateIndex);
         builder.HasIndex(m => new { m.ObligationId, m.CreatedAt });
+        // Foreign-key indexes of a low-volume table, kept as the EF convention made them (ADR 0020).
+        builder.HasIndex(m => m.PartnerId);
+        builder.HasIndex(m => m.CreatedByOperatorId);
+        builder.HasIndex(m => m.RevokedByOperatorId);
     }
 }
